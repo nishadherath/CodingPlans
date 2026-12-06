@@ -9,6 +9,8 @@
 | Method | Full read of each file. Read-only commands on the operator's Windows 11 machine. No source file was changed. |
 | Not done | No live verification. A live run uses model tokens and plan quota, and the operator did not approve it. |
 
+> **Superseded on 2026-12-06** by [2026-12-06-project-analysis.md](2026-12-06-project-analysis.md). That document is the current analysis of the deliverables, the operation, the assessment, the status and the proposed improvements. Use this document only as the record of the legacy defects D1 to D27 (sections 4 and 9).
+
 > **Update, 2026-11-20.** After this assessment the operator changed the goal: the repository becomes the skill `harness-dispatch`. Sections 1 to 6 and 9 stay valid as a record of the Cline provider code. The staged plan in section 7 and the decisions in section 8 are deferred. The current plan is in `docs/design/harness-dispatch-contract.md` and `docs/STATUS.md`.
 
 Confidence labels in this document:

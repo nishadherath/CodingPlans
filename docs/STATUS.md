@@ -1,6 +1,6 @@
 # Live status
 
-Last update: 2026-11-21, after the check of the public repository, the history rewrite and the replacement of the repository (stage H7), by the hub session (`claude-fable-5-2`).
+Last update: 2026-12-06, after the project analysis, by the maintainer session (`claude-fable-5-2`). The update before this one was on 2026-11-21 (stage H7).
 
 The hub session updates this file at each handoff and at each gate. Section 6 of `AGENTS.md` gives the rules.
 
@@ -15,7 +15,9 @@ Start with the [README](../README.md). The specification is [design/harness-disp
 - **Release:** `0.2.3` on `main`, tag `v0.2.3`. Later tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit, and all release tags, are new.
 - **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The installed copies are version 0.2.3.
 - **Work in progress:** none.
-- **Tests:** 198 tests, 190 pass, 0 fail, 8 skipped (the opt-in live tests of the legacy tool). The bundles are current.
+- **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. No part of that work is approved.
+- **Targets on 2026-12-06:** Claude Code 2.1.316 and Codex 0.167.0-alpha.4.1, the same versions as the proof. **Antigravity is 1.5.23, and the proof is for 1.5.13.** The read mapping of Antigravity is not proved for 1.5.23.
+- **Tests:** 198 tests, 190 pass, 0 fail, 8 skipped (the opt-in live tests of the legacy tool). The bundles are current. Checked again on 2026-12-06.
 
 ## Install record
 
@@ -36,7 +38,7 @@ History of the installs:
 - 2026-11-21: the operator decided to remove the own copies of ZCode and OpenCode, because these harnesses also read the shared folder and found the skill two times. The command was `node scripts/install-skill.mjs --uninstall --target zcode --target opencode --apply`, with the installer of version 0.2.2. Four folders remain.
 - 2026-11-21: the operator approved the install of version 0.2.3. The command was `node scripts/install-skill.mjs --apply`. It replaced the copy in each of the four folders.
 
-The four installed copies are version 0.2.3 and are identical to the repository (checked with `cmp` on `SKILL.md` and `scripts/hd.mjs`, 2026-11-21). The proofs in the table are from version 0.2.2. Version 0.2.3 changes one sentence of `SKILL.md` and the version number, and the script behaves the same. After the install, ZCode still lists the skill one time, and `hd list` runs from the shared folder.
+The four installed copies are version 0.2.3 and are identical to the repository (checked with `cmp` on `SKILL.md` and `scripts/hd.mjs`, 2026-11-21 and again 2026-12-06). The proofs in the table are from version 0.2.2. Version 0.2.3 changes one sentence of `SKILL.md` and the version number, and the script behaves the same. After the install, ZCode still lists the skill one time, and `hd list` runs from the shared folder.
 
 OpenCode reads the shared folder and the Claude Code folder. It thus finds the skill two times, writes one warning about the duplicate name, and uses one copy. The copies are identical.
 
@@ -83,21 +85,24 @@ The user document for these limits is [safety.md](safety.md).
 - OpenCode finds the skill in two folders and writes one warning about the duplicate name.
 - The default installer run skips the shared folder when `~/.agents` does not exist. Name a harness with `--target` in that case.
 - The public repository was replaced on 2026-11-21 by a new one that holds only the clean history. A clone from before that day holds the old data and cannot merge with the new history. See [handoffs/2026-11-21-h7-public-repository-check.md](handoffs/2026-11-21-h7-public-repository-check.md).
+- A slow start of a target gives a false "not startable" in `hd list` and `hd doctor`. The version probe has a limit of 20 seconds, and one start of `agy --version` took 52 seconds (measured 2026-12-06, finding F3 of the analysis). `hd run` to Antigravity does not use the probe.
+- The live proofs are for the target versions of 2026-11-20. Nothing proves a mapping again after a vendor update (findings F1 and F2 of the analysis).
 - Review gaps: the hub reviewed the Codex read hardening (part 3), the user documents and the installer change of stage H6. No separate acceptance session read them.
 
 ## Open work
 
-None of this work is approved.
+None of this work is approved. The analysis of 2026-12-06 proposes an order for it, and four decisions for the operator: [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md), section 6.
 
 | Item | Needs |
 |---|---|
+| A new proof of the Antigravity read mapping on version 1.5.23 | The operator: it is a live run |
 | Allow rules for `node` in Antigravity and in the Claude Code CLI | The operator: it changes permission settings |
 | The Codex built-in web tool in read mode | A flag that removes it, and a live test |
 | POSIX defects D6 and D7 | A POSIX machine for the test run |
 | The dispatch targets ZCode, OpenCode and Cline | An adapter for each. Cline and ZCode have a headless command. OpenCode has only the desktop app on this machine. |
 | `stream-json` sessions for Antigravity (long prompts, warm sessions) | Not planned |
 | The older local tag `v0.1` is not on the remote | An operator decision |
-| The legacy Cline provider repair | Deferred. See [analysis/2026-11-20-project-assessment.md](analysis/2026-11-20-project-assessment.md), section 7. |
+| The legacy Cline provider repair | Deferred. The defect list is in [analysis/2026-11-20-project-assessment.md](analysis/2026-11-20-project-assessment.md), section 4. The analysis of 2026-12-06 proposes to move the tool out of `main` (decision B). |
 
 ## Gates that always need the operator
 
@@ -118,6 +123,7 @@ A live dispatch or live test, an installer run with `--apply`, a real `fix` run 
 | H5. Skill loading check | All five harnesses load the skill: ZCode, Antigravity, Cline, OpenCode and DeepSeek Harness. Each proof is output of the harness itself. One wrong prompt was sent to OpenCode and stopped. | [handoffs/2026-11-20-h5-skill-loading-check.md](handoffs/2026-11-20-h5-skill-loading-check.md) |
 | H6. Shared skill folder | The installer has four folders for seven harnesses. The own copies of ZCode and OpenCode are removed. Cline and DeepSeek Harness are installer ids. Release `0.2.3`. | [handoffs/2026-11-21-h6-installer-shared-folder.md](handoffs/2026-11-21-h6-installer-shared-folder.md) |
 | H7. Check of the public repository | No credential and no e-mail address was public. The operator decided 15 items. Three private items were removed with a history rewrite: 65 commits became 63. The licence line names the operator. | [handoffs/2026-11-21-h7-public-repository-check.md](handoffs/2026-11-21-h7-public-repository-check.md) |
+| Analysis, 2026-12-06 | 15 findings, four decisions for the operator, six proposed stages. It supersedes the first assessment. The operator set the role of the maintainer session. No source code changed. The cost of this session is not measured here. | [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) |
 
 ## Measured cost
 

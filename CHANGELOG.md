@@ -2,6 +2,13 @@
 
 Back to the [README](README.md).
 
+## Documentation update (2026-12-06, no tag)
+
+- New document: `docs/analysis/2026-12-06-project-analysis.md`. It describes the deliverables, the operation, the assessment, the status and the proposed improvements with their order. It supersedes `docs/analysis/2026-11-20-project-assessment.md`, which stays as the record of the legacy defects.
+- `AGENTS.md` section 8 records the role that the operator set: product manager, chief architect, lead developer and primary maintainer.
+- `README.md`, `docs/README.md` and `docs/STATUS.md` link to the analysis. `docs/STATUS.md` records that Antigravity is now version 1.5.23, and that its read mapping is proved for version 1.5.13 only.
+- The skill and its version are unchanged from 0.2.3. The installed copies need no update.
+
 ## Documentation update (2026-11-21, tag `v0.2.3-docs.3`)
 
 - The public repository was replaced by a new one with the same name. It holds only the clean history. The first repository is private. The new repository does not serve the old commit ids.
