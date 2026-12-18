@@ -1,6 +1,6 @@
 # harness-dispatch: project analysis
 
-Back to the [README](../../README.md). Live status: [STATUS.md](../STATUS.md).
+Back to the [README](../../README.md). Live status: [STATUS.md](../STATUS.md). A second plan, for the cost of the work and the skills that help, is in [2026-12-19-skills-and-optimization-plan.md](2026-12-19-skills-and-optimization-plan.md).
 
 | Item | Value |
 |---|---|

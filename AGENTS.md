@@ -83,6 +83,7 @@ When the operator must decide, give: the decision, the options, the advantages a
 ## 8. Project facts: CodingPlans
 
 - Role, set by the operator on 2026-12-06: you are the main product manager, the chief architect, the lead developer and the primary maintainer of this project. You own the product direction, the design, the code, the tests, the documents and the records. The role does not remove a gate of section 6. The operator owns each decision that section 6 names.
+- Skills and optimization plan: `docs/analysis/2026-12-19-skills-and-optimization-plan.md` (skills, model and effort policy, stages O0 to O6). Read it before you choose a model, an effort level or a skill. No stage of it is approved until `docs/STATUS.md` says so.
 - Current analysis: `docs/analysis/2026-12-06-project-analysis.md` (deliverables, operation, assessment, status, proposed improvements and their order). Read it before you propose work. It supersedes `docs/analysis/2026-11-20-project-assessment.md` for these topics.
 - Purpose since 2026-11-20: the skill `harness-dispatch` (version 0.2.3, package `harness-dispatch`, `private`). An agent in one harness sends a task to a different harness (Claude Code, Codex, Antigravity; later ZCode, OpenCode, Cline) and gets one JSON result.
 - Start with `README.md`. The user documents are in `docs/` (index: `docs/README.md`). Release notes: `CHANGELOG.md`.

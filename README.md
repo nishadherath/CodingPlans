@@ -137,6 +137,7 @@ The details are in [docs/safety.md](docs/safety.md).
 | [docs/README.md](docs/README.md) | Index of all documents, and the project records. |
 | [docs/STATUS.md](docs/STATUS.md) | The present state: release, install record, proof state, open work, cost. |
 | [docs/analysis/2026-12-06-project-analysis.md](docs/analysis/2026-12-06-project-analysis.md) | The project analysis: deliverables, operation, assessment, status, and the proposed improvements with their order. |
+| [docs/analysis/2026-12-19-skills-and-optimization-plan.md](docs/analysis/2026-12-19-skills-and-optimization-plan.md) | The skills that help to work on this project, the model and effort policy, and the plan to lower the cost of the work (stages O0 to O6). |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes. |
 | [skill/harness-dispatch/SKILL.md](skill/harness-dispatch/SKILL.md) | The instructions that the calling agent reads. |
 | [docs/design/harness-dispatch-contract.md](docs/design/harness-dispatch-contract.md) | The specification. |

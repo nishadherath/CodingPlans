@@ -1,6 +1,6 @@
 # Live status
 
-Last update: 2026-12-06, after the project analysis, by the maintainer session (`claude-fable-5-2`). The update before this one was on 2026-11-21 (stage H7).
+Last update: 2026-12-19, after the skills and optimization plan, by the maintainer session (`claude-sonnet-5-5`). The update before this one was on 2026-12-06 (the project analysis).
 
 The hub session updates this file at each handoff and at each gate. Section 6 of `AGENTS.md` gives the rules.
 
@@ -16,6 +16,7 @@ Start with the [README](../README.md). The specification is [design/harness-disp
 - **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The installed copies are version 0.2.3.
 - **Work in progress:** none.
 - **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. No part of that work is approved.
+- **Optimization plan:** [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) names the skills that lower the cost of the work, gives a model and effort policy, and proposes the stages O0 to O6. It needs four decisions (E to H). No part of it is approved.
 - **Targets on 2026-12-06:** Claude Code 2.1.316 and Codex 0.167.0-alpha.4.1, the same versions as the proof. **Antigravity is 1.5.23, and the proof is for 1.5.13.** The read mapping of Antigravity is not proved for 1.5.23.
 - **Tests:** 198 tests, 190 pass, 0 fail, 8 skipped (the opt-in live tests of the legacy tool). The bundles are current. Checked again on 2026-12-06.
 
@@ -102,6 +103,7 @@ None of this work is approved. The analysis of 2026-12-06 proposes an order for 
 | The dispatch targets ZCode, OpenCode and Cline | An adapter for each. Cline and ZCode have a headless command. OpenCode has only the desktop app on this machine. |
 | `stream-json` sessions for Antigravity (long prompts, warm sessions) | Not planned |
 | The older local tag `v0.1` is not on the remote | An operator decision |
+| Stages O0 to O6 of the optimization plan (baseline, project configuration, skill hygiene, model policy) | The operator: decisions E to H, then the approval of each stage. See [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md), section 6. |
 | The legacy Cline provider repair | Deferred. The defect list is in [analysis/2026-11-20-project-assessment.md](analysis/2026-11-20-project-assessment.md), section 4. The analysis of 2026-12-06 proposes to move the tool out of `main` (decision B). |
 
 ## Gates that always need the operator
@@ -124,6 +126,7 @@ A live dispatch or live test, an installer run with `--apply`, a real `fix` run 
 | H6. Shared skill folder | The installer has four folders for seven harnesses. The own copies of ZCode and OpenCode are removed. Cline and DeepSeek Harness are installer ids. Release `0.2.3`. | [handoffs/2026-11-21-h6-installer-shared-folder.md](handoffs/2026-11-21-h6-installer-shared-folder.md) |
 | H7. Check of the public repository | No credential and no e-mail address was public. The operator decided 15 items. Three private items were removed with a history rewrite: 65 commits became 63. The licence line names the operator. | [handoffs/2026-11-21-h7-public-repository-check.md](handoffs/2026-11-21-h7-public-repository-check.md) |
 | Analysis, 2026-12-06 | 15 findings, four decisions for the operator, six proposed stages. It supersedes the first assessment. The operator set the role of the maintainer session. No source code changed. The cost of this session is not measured here. | [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) |
+| Skills and optimization plan, 2026-12-19 | The skills that help, what each does, a model and effort policy, and 7 stages (O0 to O6) with 4 decisions for the operator. A test run puts 14,642 bytes into the context with the default reporter and 208 bytes with the `dot` reporter. No source code changed. | [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) |
 
 ## Measured cost
 

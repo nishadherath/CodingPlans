@@ -21,5 +21,6 @@ Back to the [README](../README.md).
 | [STATUS.md](STATUS.md) | Live status: completed work, remaining work, known limits. |
 | [design/](design/harness-dispatch-contract.md) | The specification of the skill (the contract). |
 | [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) | The current project analysis: deliverables, operation, assessment, status, proposed improvements and their order. |
+| [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) | The skills that help to work on this project: what each does, why, and how to use it. The model and effort policy. The plan to lower the cost of the work (stages O0 to O6). |
 | [analysis/2026-11-20-project-assessment.md](analysis/2026-11-20-project-assessment.md) | Superseded. The first assessment, of the legacy Cline tool. It stays as the record of the legacy defects D1 to D27. |
 | [handoffs/](handoffs/2026-11-20-h3-live-verification.md) | The notes between work stages. The live verification (H3) holds the proof of each target. |
