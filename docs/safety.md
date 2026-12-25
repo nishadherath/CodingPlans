@@ -53,6 +53,17 @@ Live runs created a file on each target in write mode.
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service for the models that were tried. `hd` selects the newest `codex` program that it finds, including the one inside Codex Desktop.
 - The log file holds the raw output of the target and can hold private code. It is in the temporary folder, and `hd` does not delete it.
 
+## What `hd` writes to disk
+
+| What | Where | Content | How to turn it off |
+|---|---|---|---|
+| Log file, one for each run | `harness-dispatch/` in the temporary folder | The raw output of the target. **It can hold private code.** | No switch. Delete the files. |
+| Use record, one line for each run that started a program | `~/.harness-dispatch/usage.jsonl` | Time, target, model, effort, access, result, error code, exit code, duration, tokens, cost. No prompt, no answer, no path, no session id, no e-mail address. | Set `HARNESS_DISPATCH_USAGE=off`. Delete the file to erase it. |
+| Result file | The path of `--out` | The result envelope, with the answer. | Do not pass `--out`. |
+| Temporary files of a run | `harness-dispatch/run-*` in the temporary folder | Files that an adapter needs. `hd` deletes them after the run. | Not applicable. |
+
+`HARNESS_DISPATCH_USAGE_FILE` moves the use record. The details are in [usage](usage.md#the-use-record). The target program also keeps its own history.
+
 ## Content from a source that you do not trust
 
 Do not put content from a source that you do not trust into a dispatch. This includes web pages, issue text, e-mail and files that others wrote.

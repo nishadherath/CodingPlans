@@ -38,6 +38,7 @@ src/dispatch/index.mjs                   dispatch(request, deps) orchestration
 src/dispatch/request.mjs                 validation and defaults
 src/dispatch/envelope.mjs                result envelope
 src/dispatch/guard.mjs                   depth guard
+src/dispatch/usage.mjs                   use record and `hd usage`
 src/dispatch/resolve.mjs                 executable resolution
 src/dispatch/harnesses/index.mjs         registry
 src/dispatch/harnesses/claude.mjs
@@ -65,10 +66,12 @@ hd run --to <claude|codex|antigravity>
        [--schema <path to JSON Schema file>]
        [--timeout <seconds>]                         default: 600
        [--max-chars <n>]                             default: 20000
+       [--max-cost <usd>]                            claude only; default: no cap
        [--out <file>]                                also write the envelope to this file
 hd list                      targets: id, installed, executable path, version. No model call.
 hd doctor [--to <id>]        installed, startable, authenticated. No model call.
 hd models --to <id>          model ids, where the target CLI can list them
+hd usage                     totals of the use record. No model call.
 hd help | hd --version
 ```
 
@@ -77,6 +80,7 @@ Rules:
 1. `stdout` holds exactly one JSON object and one newline. Diagnostics go to `stderr`.
 2. An unknown flag, a missing value, or an unknown target gives exit code 2.
 3. `bin/harness-dispatch.mjs` and the bundle `hd.mjs` have the same behaviour.
+4. `--max-cost` takes a positive decimal number (at most 6 digits before and after the point). A target without `capabilities.maxCost` gives `usage`, and no program starts. A cap that is silently ignored is worse than none.
 
 Exit codes:
 
@@ -128,6 +132,17 @@ Environment variable `HARNESS_DISPATCH_<ID>_PATH` (for example `HARNESS_DISPATCH
 7. `denied_actions` is an array of strings such as `"command: Bash"`: the actions that the target denied during the run. It is `[]` when there are none, and for each target that does not report them. A run with an answer and a denied action is still `ok`. A run with no answer and a denied action is `permission-denied`.
 8. `exit_code` is the exit code of `hd`, from the table in section 4. The raw exit code of the target is in `log_file`.
 
+### Use record
+
+After each `run` that started a target program, `hd` appends one JSON line to `~/.harness-dispatch/usage.jsonl`.
+
+1. Fields: `ts`, `target`, `model`, `effort`, `access`, `ok`, `error` (code or `null`), `exit_code`, `duration_ms`, `usage`, `cost_usd`. The values are those of the envelope.
+2. No prompt, answer, file path, session id or e-mail address goes into the line.
+3. `HARNESS_DISPATCH_USAGE_FILE` sets another path. `HARNESS_DISPATCH_USAGE=off` stops the record.
+4. The home folder comes from `USERPROFILE` or `HOME` of the environment. Without both, no line is written.
+5. A failure to write changes neither the envelope nor the exit code.
+6. `hd usage` prints one JSON object: `file`, `recording`, `skipped_lines` and `totals[]` by target and model. A total is `null` when no run reported the value. A record that exists and cannot be read gives `usage` (exit 2).
+
 ## 6. Adapter interface
 
 Each file in `src/dispatch/harnesses/` exports one object:
@@ -135,7 +150,7 @@ Each file in `src/dispatch/harnesses/` exports one object:
 ```js
 export default {
   id, name, cli,                      // "codex", "OpenAI Codex CLI", "codex"
-  capabilities: { resume, schema, models, efforts: [...] },
+  capabilities: { resume, schema, maxCost, models, efforts: [...] },
   resolve(env),                       // -> { command, prefixArgs } with an absolute command, or undefined
   candidates(env),                    // optional: every { command, prefixArgs, via }. diagnose() takes the highest version.
   prepare(request, { command, prefixArgs, exec }),  // optional, async: a no-model call before the run. Its result goes into ctx. A DispatchError stops the run.
@@ -164,6 +179,7 @@ All flags below come from the `--help` text of the installed versions, read on 2
 | `--resume` | `--resume <session_id>` |
 | `--schema` | `--json-schema <schema text>` |
 | `--cwd` | Process working directory |
+| `--max-cost` | `--max-budget-usd <usd>` (`claude --help` 2.1.354, read on 2026-12-26: only with `--print`, which `-p` is) |
 
 Output: one JSON object. Fields confirmed by live runs (2026-11-20): `result`, `is_error`, `session_id`, `total_cost_usd`, `usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`), `modelUsage` (one key: the model id), `structured_output` (with `--json-schema`) and `permission_denials` (an array of `{ tool_name, tool_use_id, tool_input }`, empty when none). Each `tool_name` goes to `denied_actions`. A run with an answer and denials stays `ok`.
 
@@ -177,6 +193,8 @@ Read access (correction of defect D9). Live evidence, scratch repository with al
 So a read run has no shell tools, no edit tools, no MCP servers (the config files are ignored and `--strict-mcp-config` is set), and no hooks from the user, project or local settings. Managed settings and `--settings` still apply (`claude --help`). Side effect seen in every run without `--restricted`: the hooks of the operator ran.
 
 Write access refuses each shell command that needs approval, because nobody can answer a prompt (`--permission-prompts none`). A task that must run tests can fail with `--access write`.
+
+Cost cap. A result with `subtype` `error_max_budget_usd` maps to `ok` false, `target-error`, and a message that names the cap. It does not map to `usage-limit`, because the target stays usable. **Not proved:** no live run produced this result. The subtype name is a string of the installed program. The test data is synthetic.
 
 ### 7.2 OpenAI Codex (`codex` 0.154.0 and 0.167.0-alpha.4.1)
 
@@ -311,7 +329,7 @@ Change `scripts/build-dist.mjs` so that it can build more than one bundle. Add t
 
 ## 12. Tests and definition of done
 
-No test calls a model. No test writes to the real home directory or to a real `PATH` directory.
+No test calls a model. No test writes to the real home directory or to a real `PATH` directory. A test of `run` gives an environment whose home is a temporary folder, or has no home.
 
 1. `buildInvocation`: a table of requests for each adapter, with the exact expected argument array.
 2. `parseOutput`: fixtures in `test/fixtures/<harness>/`. Name a fixture `synthetic-*` when it does not come from a real run.

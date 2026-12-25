@@ -19,11 +19,21 @@ function positiveInt(value) {
 }
 
 /**
+ * A positive amount of money from text, or undefined. Plain decimals only,
+ * with at most 6 digits on each side: each such value prints back as a plain
+ * decimal, which is what the target program reads.
+ */
+function positiveAmount(value) {
+	const text = String(value).trim();
+	return /^(\d{1,6}(\.\d{0,6})?|\.\d{1,6})$/.test(text) && Number(text) > 0 ? Number(text) : undefined;
+}
+
+/**
  * Validate a raw request.
  *
  * @param {object} raw
  *   Strings from the command line: to, model, effort, access, cwd, resume,
- *   timeout, maxChars, out. `prompt` is the final prompt text. `schema` is
+ *   timeout, maxChars, maxCost, out. `prompt` is the final prompt text. `schema` is
  *   `{ path, text }` or undefined.
  * @param {object} options
  * @param {string[]} options.targets  Known target ids.
@@ -68,6 +78,12 @@ export function validateRequest(raw, { targets, cwd }) {
 		if (maxChars === undefined) return usage("--max-chars must be a positive whole number.");
 	}
 
+	let maxCostUsd = null;
+	if (raw.maxCost !== undefined) {
+		maxCostUsd = positiveAmount(raw.maxCost);
+		if (maxCostUsd === undefined) return usage("--max-cost must be a positive number of USD, for example 0.5.");
+	}
+
 	return {
 		request: {
 			to: raw.to,
@@ -80,6 +96,7 @@ export function validateRequest(raw, { targets, cwd }) {
 			schema: raw.schema ?? null,
 			timeoutSec,
 			maxChars,
+			maxCostUsd,
 			out: raw.out ? resolve(cwd, raw.out) : null,
 		},
 	};

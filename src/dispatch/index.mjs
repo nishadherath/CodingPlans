@@ -3,7 +3,7 @@
 // The flow of `dispatch`:
 //   depth guard -> request checks -> resolve target -> buildInvocation
 //   -> spawn (no shell, time limit, tree kill) -> write log -> parseOutput
-//   -> envelope.
+//   -> envelope -> use record (only when the target program started).
 // Every outside effect goes through `deps`, so a test can inject a fake spawn
 // function and a temporary folder. No test needs a real target.
 
@@ -15,6 +15,7 @@ import { SCHEMA, buildEnvelope, errorEnvelope, DispatchError, truncateText } fro
 import { checkDepth, withDepth } from "./guard.mjs";
 import { HARNESSES, getHarness } from "./harnesses/index.mjs";
 import { PROCESS_VERSION_CACHE, diagnose, readVersion } from "./resolve.mjs";
+import { recordUse } from "./usage.mjs";
 
 /** The real effects. A test replaces any of them. */
 export function defaultDeps() {
@@ -76,6 +77,15 @@ function writeLog(deps, request, result) {
  */
 export async function dispatch(request, overrides = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
+	// One place writes the record, so each way out of a started run is counted.
+	let started = false;
+	const envelope = await runTask(request, deps, () => (started = true));
+	if (started) recordUse(deps.env, envelope, deps.now());
+	return envelope;
+}
+
+/** The flow of `dispatch`. It calls `onStart` when the target program ran. */
+async function runTask(request, deps, onStart) {
 	const startedAt = deps.now();
 	const base = { harness: request.to, model: request.model, effort: request.effort, access: request.access };
 	const fail = (code, message, extra = {}) =>
@@ -91,6 +101,8 @@ export async function dispatch(request, overrides = {}) {
 	const caps = adapter.capabilities;
 	if (request.resume && !caps.resume) return fail("usage", `${adapter.name} cannot resume a session.`);
 	if (request.schema && !caps.schema) return fail("usage", `${adapter.name} cannot enforce a JSON Schema.`);
+	// A cap that is silently ignored is worse than none.
+	if (request.maxCostUsd && !caps.maxCost) return fail("usage", `${adapter.name} cannot enforce a cost cap. Remove --max-cost, or use --to claude.`);
 	if (request.effort && !caps.efforts.includes(request.effort)) {
 		return fail("usage", `${adapter.name} accepts these effort levels: ${caps.efforts.join(", ")}.`);
 	}
@@ -131,6 +143,7 @@ export async function dispatch(request, overrides = {}) {
 			input: invocation.stdin ?? undefined,
 			killTree: true,
 		});
+		if (!result.spawnError) onStart();
 		const logFile = writeLog(deps, request, result);
 		const duration = deps.now() - startedAt;
 		const after = { log_file: logFile, duration_ms: duration };

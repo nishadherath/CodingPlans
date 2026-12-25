@@ -17,6 +17,7 @@ import { checkDepth } from "./guard.mjs";
 import { TARGET_IDS } from "./harnesses/index.mjs";
 import { dispatch, doctor, listModels, listTargets } from "./index.mjs";
 import { validateRequest } from "./request.mjs";
+import { summarizeUsage } from "./usage.mjs";
 
 const HELP = `harness-dispatch ${VERSION}: send a task to a different coding agent CLI.
 
@@ -25,10 +26,11 @@ Usage:
          [--model <id>] [--effort <low|medium|high|xhigh|max>]
          [--access <read|write>] [--cwd <dir>] [--resume <session_id>]
          [--schema <JSON Schema file>] [--timeout <seconds>]
-         [--max-chars <n>] [--out <file>]
+         [--max-chars <n>] [--max-cost <usd>] [--out <file>]
   hd list                       Targets, executable paths and versions.
   hd doctor [--to <id>]         Installed, startable, signed in.
   hd models --to <id>           Model ids, where the target can list them.
+  hd usage                      Totals of past runs, by target and model.
   hd help | hd --version
 
 Rules:
@@ -36,6 +38,7 @@ Rules:
   - Without --prompt and --prompt-file, the prompt is read from stdin.
   - Access is read-only unless you pass --access write.
   - Defaults: --timeout 600, --max-chars 20000.
+  - --max-cost works for the target claude only.
   - Exit codes: 0 done, 1 target failed, 2 bad usage, 3 target not available,
     4 depth guard refused.
 `;
@@ -53,6 +56,7 @@ const VALUE_FLAGS = {
 	"--schema": "schema",
 	"--timeout": "timeout",
 	"--max-chars": "maxChars",
+	"--max-cost": "maxCost",
 	"--out": "out",
 };
 
@@ -62,6 +66,7 @@ const COMMAND_FLAGS = {
 	list: [],
 	doctor: ["--to"],
 	models: ["--to"],
+	usage: [],
 };
 
 class UsageError extends Error {}
@@ -172,6 +177,11 @@ export async function main(argv, io = {}) {
 		}
 
 		if (command === "list") return emit(await listTargets(deps), 0);
+
+		if (command === "usage") {
+			const report = summarizeUsage(env);
+			return emit(report, report.exit_code);
+		}
 
 		if (command === "doctor" || command === "models") {
 			if (flags.to !== undefined && !TARGET_IDS.includes(flags.to)) {
