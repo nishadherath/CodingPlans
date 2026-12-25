@@ -62,8 +62,8 @@ Codex and Antigravity have no such control. `--max-cost` with one of them is `us
 When Claude Code stops at the cap, `ok` is `false`, `error.code` is `target-error`, and the message names the cap.
 The task is not complete. Raise the cap, or make the task smaller.
 
-Limits of the proof: no live run has stopped at a cap. The check uses the result type `error_max_budget_usd` of the Claude Code program.
-Claude Code tests the cap between model calls, so expect that `cost_usd` can be more than the cap.
+Proof: on 2026-12-26 a live run on Haiku 5.5 with `--max-cost 0.0001` stopped with the result type `error_max_budget_usd`. It had spent 0.0059598 USD.
+Claude Code tests the cap between model calls, so `cost_usd` can be more than the cap. Not proved: the cap with `--resume`, and the cap in write mode.
 
 ## Give the prompt
 

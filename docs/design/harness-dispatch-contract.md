@@ -194,7 +194,7 @@ So a read run has no shell tools, no edit tools, no MCP servers (the config file
 
 Write access refuses each shell command that needs approval, because nobody can answer a prompt (`--permission-prompts none`). A task that must run tests can fail with `--access write`.
 
-Cost cap. A result with `subtype` `error_max_budget_usd` maps to `ok` false, `target-error`, and a message that names the cap. It does not map to `usage-limit`, because the target stays usable. **Not proved:** no live run produced this result. The subtype name is a string of the installed program. The test data is synthetic.
+Cost cap. A result with `subtype` `error_max_budget_usd` maps to `ok` false, `target-error`, and a message that names the cap. It does not map to `usage-limit`, because the target stays usable. Proved by one live run on 2026-12-26 (Claude Code 2.1.354, Haiku 5.5, cap 0.0001 USD): the program had spent 0.0059598 USD when it stopped, so the cost can be above the cap. Fixture: `real-budget-stop.stdout.json`. Not proved: the cap with `--resume`, and the cap in write mode.
 
 ### 7.2 OpenAI Codex (`codex` 0.154.0 and 0.167.0-alpha.4.1)
 

@@ -101,7 +101,8 @@ const adapter = {
 		// The stop at the cost cap. Check it first: the run has no answer, and
 		// the general paths below would not name the cause. This is not
 		// `usage-limit`, which tells the caller to stop using the target.
-		// The shape is not proved by a live run.
+		// Proved by a live run on 2026-12-26 (fixture real-budget-stop). The program
+		// tests the cap between model calls, so the cost can be above the cap.
 		if (object.subtype === "error_max_budget_usd") {
 			const cap = ctx?.request?.maxCostUsd;
 			const name = cap ? `the cost cap of ${cap} USD (--max-cost)` : "a cost cap";

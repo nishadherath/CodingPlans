@@ -16,17 +16,10 @@ import { fixture, makeCtx, makeRequest, makeResult } from "./helpers.mjs";
 
 const isWindows = process.platform === "win32";
 
-// SYNTHETIC: no live run produced this shape. The subtype name is a string of
-// the Claude Code program; the other fields follow the captured success shape.
-const BUDGET_STOP = JSON.stringify({
-	type: "result",
-	subtype: "error_max_budget_usd",
-	is_error: true,
-	session_id: "synthetic-session",
-	total_cost_usd: 0.53,
-	usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30 },
-	modelUsage: { "synthetic-model": {} },
-});
+// REAL: captured on 2026-12-26 from a live run of Claude Code 2.1.354 with
+// --max-budget-usd 0.0001 on Haiku 5.5. The ids are replaced and the account
+// metadata is removed. The run was stopped after it spent 0.0059598 USD.
+const BUDGET_STOP = fixture("claude", "real-budget-stop.stdout.json");
 
 /** A temp folder with stand-in executables. `env` has its home in that folder. */
 function sandbox() {
@@ -112,7 +105,7 @@ test("--max-cost on another target is a usage error and starts nothing", async (
 	});
 });
 
-test("a stop at the cap is a failure that names the cap (synthetic output)", async () => {
+test("a stop at the cap is a failure that names the cap (real output)", async () => {
 	await inSandbox(async (box) => {
 		for (const code of [1, 0]) {
 			const envelope = await run(box, { maxCostUsd: 0.5 }, { exec: async () => makeResult({ code, stdout: BUDGET_STOP }) });
@@ -120,8 +113,9 @@ test("a stop at the cap is a failure that names the cap (synthetic output)", asy
 			assert.equal(envelope.error.code, "target-error");
 			assert.equal(envelope.exit_code, 1);
 			assert.match(envelope.error.message, /cost cap of 0\.5 USD \(--max-cost\)/);
-			assert.equal(envelope.cost_usd, 0.53);
-			assert.equal(envelope.session_id, "synthetic-session");
+			// The program can spend more than the cap before it stops.
+			assert.equal(envelope.cost_usd, 0.0059598);
+			assert.equal(envelope.session_id, "00000000-0000-4000-8000-000000000001");
 		}
 	});
 });
