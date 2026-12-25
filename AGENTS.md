@@ -93,7 +93,7 @@ When the operator must decide, give: the decision, the options, the advantages a
 - Legacy tool: repair and verify the Cline providers `claude-code` and `openai-codex-cli` (`docs/legacy-cline-providers.md`). Its defect list (D1 to D27) is in `docs/analysis/2026-11-20-project-assessment.md`, sections 4 and 9. That document is superseded for all other topics. That work is deferred. Do not remove its modules.
 - Live status: `docs/STATUS.md`. Handoffs: `docs/handoffs/`. The hub session owns `docs/STATUS.md`.
 - Runtime: Node 22 or later, ESM, no runtime dependencies. Keep it that way unless the operator approves a change.
-- Commands: `npm test` (unit tests, free, no model call), `npm run check:bundles`, `npm run build:dist` (regenerates `dist/` and the skill bundle), `npm run hd -- list` (the dispatch CLI), `node dist/cli.mjs doctor` (legacy, read-only diagnosis).
+- Commands: `npm run test:quiet` (unit tests, free, no model call; use it in a work session, it prints little), `npm test` (the same tests with the full report; use it on a single failing file), `npm run check:bundles`, `npm run build:dist` (regenerates `dist/` and the skill bundle), `npm run hd -- list` (the dispatch CLI), `node dist/cli.mjs doctor` (legacy, read-only diagnosis).
 - `dist/` and `skill/harness-dispatch/scripts/hd.mjs` are committed and generated. Do not edit them by hand. Rebuild them when `src/` or `bin/` changes.
 - Text files use LF (`.gitattributes`).
 - The operator's machine is Windows 11 with PowerShell. Node child processes cannot start `.cmd` shims by bare name. Resolve an absolute path first.
