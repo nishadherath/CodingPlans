@@ -14,9 +14,10 @@ Start with the [README](../README.md). The specification is [design/harness-disp
 
 - **Release:** `0.2.3` on `main`, tag `v0.2.3`. Later tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit, and all release tags, are new.
 - **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The installed copies are version 0.2.3.
-- **Work in progress:** none.
+- **Work in progress:** stages O0 to O6 of the optimization plan. The operator approved them on 2026-12-26 ("complete the work autonomously"). The plan file is [dispatch/2026-12-26-optimization.plan.json](dispatch/2026-12-26-optimization.plan.json). The handoff is [handoffs/2026-12-26-o-stages.md](handoffs/2026-12-26-o-stages.md). The gates of `AGENTS.md` section 6 stay in force. The stages P0 to P5 of the analysis are not approved.
+- **Time estimate for the work in progress:** about 45 minutes of agent time, from 10:30 on 2026-12-26. The waits for the operator are extra.
 - **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. No part of that work is approved.
-- **Optimization plan:** [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) names the skills that lower the cost of the work, gives a model and effort policy, and proposes the stages O0 to O6. It needs four decisions (E to H). No part of it is approved.
+- **Optimization plan:** [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) names the skills that lower the cost of the work, gives a model and effort policy, and proposes the stages O0 to O6. It needs four decisions (E to H). The operator approved its stages on 2026-12-26.
 - **Targets on 2026-12-06:** Claude Code 2.1.316 and Codex 0.167.0-alpha.4.1, the same versions as the proof. **Antigravity is 1.5.23, and the proof is for 1.5.13.** The read mapping of Antigravity is not proved for 1.5.23.
 - **Tests:** 198 tests, 190 pass, 0 fail, 8 skipped (the opt-in live tests of the legacy tool). The bundles are current. Checked again on 2026-12-06.
 
@@ -102,8 +103,7 @@ None of this work is approved. The analysis of 2026-12-06 proposes an order for 
 | POSIX defects D6 and D7 | A POSIX machine for the test run |
 | The dispatch targets ZCode, OpenCode and Cline | An adapter for each. Cline and ZCode have a headless command. OpenCode has only the desktop app on this machine. |
 | `stream-json` sessions for Antigravity (long prompts, warm sessions) | Not planned |
-| The older local tag `v0.1` is not on the remote | An operator decision |
-| Stages O0 to O6 of the optimization plan (baseline, project configuration, skill hygiene, model policy) | The operator: decisions E to H, then the approval of each stage. See [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md), section 6. |
+| Stages O0 to O6 of the optimization plan (baseline, project configuration, skill hygiene, model policy) | Approved on 2026-12-26, in progress. See [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md), section 6. |
 | The legacy Cline provider repair | Deferred. The defect list is in [analysis/2026-11-20-project-assessment.md](analysis/2026-11-20-project-assessment.md), section 4. The analysis of 2026-12-06 proposes to move the tool out of `main` (decision B). |
 
 ## Gates that always need the operator
