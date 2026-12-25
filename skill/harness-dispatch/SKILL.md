@@ -37,7 +37,7 @@ Do not use it when a sub-agent of your own harness can do the work, or when the 
 
 Options of `run`: `--model <id>`, `--effort <low|medium|high|xhigh|max>`, `--access <read|write>`,
 `--cwd <dir>`, `--resume <session_id>`, `--schema <JSON Schema file>`, `--timeout <seconds>` (default 600),
-`--max-chars <n>` (default 20000), `--out <file>`.
+`--max-chars <n>` (default 20000), `--max-cost <usd>` (claude only), `--out <file>`.
 
 Examples. Put the brief in a file and use `--prompt-file`. Use stdin only when you pipe the text yourself:
 

@@ -8,7 +8,7 @@ const { resolve, join, delimiter, dirname, isAbsolute } = __imp_0_node_path;
 import * as __imp_1_node_child_process from "node:child_process";
 const { spawn } = __imp_1_node_child_process;
 import * as __imp_2_node_fs from "node:fs";
-const { accessSync, constants, existsSync, readdirSync, statSync, readFileSync, mkdirSync, rmSync, writeFileSync } = __imp_2_node_fs;
+const { accessSync, constants, existsSync, readdirSync, statSync, readFileSync, appendFileSync, mkdirSync, rmSync, writeFileSync } = __imp_2_node_fs;
 import * as __imp_3_node_os from "node:os";
 const { homedir, tmpdir } = __imp_3_node_os;
 
@@ -23,6 +23,7 @@ let __ns_src_dispatch_harnesses_antigravity_mjs;
 let __ns_src_dispatch_harnesses_claude_mjs;
 let __ns_src_dispatch_harnesses_codex_mjs;
 let __ns_src_dispatch_harnesses_index_mjs;
+let __ns_src_dispatch_usage_mjs;
 let __ns_src_dispatch_index_mjs;
 let __ns_src_dispatch_cli_mjs;
 // ======================================================================
@@ -380,11 +381,21 @@ function positiveInt(value) {
 }
 
 /**
+ * A positive amount of money from text, or undefined. Plain decimals only,
+ * with at most 6 digits on each side: each such value prints back as a plain
+ * decimal, which is what the target program reads.
+ */
+function positiveAmount(value) {
+	const text = String(value).trim();
+	return /^(\d{1,6}(\.\d{0,6})?|\.\d{1,6})$/.test(text) && Number(text) > 0 ? Number(text) : undefined;
+}
+
+/**
  * Validate a raw request.
  *
  * @param {object} raw
  *   Strings from the command line: to, model, effort, access, cwd, resume,
- *   timeout, maxChars, out. `prompt` is the final prompt text. `schema` is
+ *   timeout, maxChars, maxCost, out. `prompt` is the final prompt text. `schema` is
  *   `{ path, text }` or undefined.
  * @param {object} options
  * @param {string[]} options.targets  Known target ids.
@@ -429,6 +440,12 @@ function validateRequest(raw, { targets, cwd }) {
 		if (maxChars === undefined) return usage("--max-chars must be a positive whole number.");
 	}
 
+	let maxCostUsd = null;
+	if (raw.maxCost !== undefined) {
+		maxCostUsd = positiveAmount(raw.maxCost);
+		if (maxCostUsd === undefined) return usage("--max-cost must be a positive number of USD, for example 0.5.");
+	}
+
 	return {
 		request: {
 			to: raw.to,
@@ -441,6 +458,7 @@ function validateRequest(raw, { targets, cwd }) {
 			schema: raw.schema ?? null,
 			timeoutSec,
 			maxChars,
+			maxCostUsd,
 			out: raw.out ? resolve(cwd, raw.out) : null,
 		},
 	};
@@ -1354,7 +1372,7 @@ const adapter = {
 	id: "antigravity",
 	name: "Google Antigravity",
 	cli: "agy",
-	capabilities: { resume: true, schema: true, models: true, efforts: [...EFFORTS] },
+	capabilities: { resume: true, schema: true, maxCost: false, models: true, efforts: [...EFFORTS] },
 
 	resolve(env) {
 		const extraDirs = env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, "agy", "bin")] : [];
@@ -1464,12 +1482,14 @@ return { MAX_PROMPT_CHARS, READ_SETTINGS, default: adapter };
 __ns_src_dispatch_harnesses_claude_mjs = (() => {
 // Adapter: Claude Code (`claude`).
 //
-// Flags come from `claude --help` (2.1.316), read on 2026-11-20:
+// Flags come from `claude --help` (2.1.316), read on 2026-11-20, and
+// `--max-budget-usd` from 2.1.354, read on 2026-12-26:
 //   -p                          print mode: one run, no screen
 //   --output-format json        one JSON object on stdout
 //   --permission-prompts none   nobody answers a prompt: it is denied
 //   --permission-mode           manual (read) | acceptEdits (write)
 //   --restricted, --strict-mcp-config, --disallowedTools   read access (below)
+//   --max-budget-usd            the cost cap. It works with -p only.
 // The prompt goes on stdin, so it has no size limit and no quoting problem.
 //
 // Safety: no bypass flag is ever passed (contract section 8, rule 2).
@@ -1509,7 +1529,7 @@ const adapter = {
 	id: "claude",
 	name: "Claude Code",
 	cli: "claude",
-	capabilities: { resume: true, schema: true, models: false, efforts: [...EFFORTS] },
+	capabilities: { resume: true, schema: true, maxCost: true, models: false, efforts: [...EFFORTS] },
 
 	resolve(env) {
 		return resolveNamed("claude", env);
@@ -1525,11 +1545,12 @@ const adapter = {
 		if (request.effort) args.push("--effort", request.effort);
 		if (request.resume) args.push("--resume", request.resume);
 		if (request.schema) args.push("--json-schema", schemaText(request.schema));
+		if (request.maxCostUsd) args.push("--max-budget-usd", String(request.maxCostUsd));
 		if (reading) args.push(...READ_DENY_ARGS);
 		return { args, stdin: request.prompt, tempFiles: [] };
 	},
 
-	parseOutput(result) {
+	parseOutput(result, ctx) {
 		const parsed = parseJsonLoose(result.stdout);
 		// Some versions print an array of messages. The last "result" one counts.
 		const object = Array.isArray(parsed) ? parsed.findLast((item) => item?.type === "result") : parsed;
@@ -1558,6 +1579,16 @@ const adapter = {
 				total_tokens: null,
 			},
 		};
+
+		// The stop at the cost cap. Check it first: the run has no answer, and
+		// the general paths below would not name the cause. This is not
+		// `usage-limit`, which tells the caller to stop using the target.
+		// The shape is not proved by a live run.
+		if (object.subtype === "error_max_budget_usd") {
+			const cap = ctx?.request?.maxCostUsd;
+			const name = cap ? `the cost cap of ${cap} USD (--max-cost)` : "a cost cap";
+			return { ...failure("target-error", `Claude Code stopped at ${name}. The task is not complete.`), ...common };
+		}
 
 		const answer = pickString(object.result);
 		if (object.is_error === true || result.code !== 0) {
@@ -1646,7 +1677,7 @@ const adapter = {
 	cli: "codex",
 	// The model cache of the Codex Desktop app lists the efforts low to max (and
 	// ultra). All five are passed on. The service decides what a model accepts.
-	capabilities: { resume: true, schema: true, models: false, efforts: [...EFFORTS] },
+	capabilities: { resume: true, schema: true, maxCost: false, models: false, efforts: [...EFFORTS] },
 
 	resolve(env) {
 		return resolveNamed("codex", env, { npmShim: true });
@@ -1813,6 +1844,116 @@ return { HARNESSES, TARGET_IDS, getHarness };
 })();
 
 // ======================================================================
+// src/dispatch/usage.mjs
+__ns_src_dispatch_usage_mjs = (() => {
+// The use record: one JSON line for each run that started a target program.
+//
+// Why: the caller sees the usage of one run only. The record shows what
+// dispatch costs over time, by target and model (`hd usage`).
+//
+// Privacy: the record holds counts and settings only. It never holds prompt or
+// answer text, a file path, a session id or an account name. `entryFor` copies
+// named fields, so a new envelope field cannot reach the file by accident.
+
+
+
+const { SCHEMA } = __ns_src_dispatch_envelope_mjs;
+const { parseJsonLines, redact } = __ns_src_dispatch_parse_mjs;
+
+const TOKEN_FIELDS = ["input_tokens", "output_tokens", "cache_read_tokens", "reasoning_tokens", "total_tokens"];
+
+/**
+ * The path of the record file, or null when there is none.
+ *
+ * The home folder comes from the given environment only, with no fallback to
+ * the account of this process. So a caller with a synthetic environment (a
+ * test) can never write to the real home folder.
+ */
+function usageFile(env) {
+	if (env.HARNESS_DISPATCH_USAGE_FILE) return resolve(env.HARNESS_DISPATCH_USAGE_FILE);
+	const home = env.USERPROFILE || env.HOME;
+	return home ? join(home, ".harness-dispatch", "usage.jsonl") : null;
+}
+
+const isOff = (env) => String(env.HARNESS_DISPATCH_USAGE ?? "").trim().toLowerCase() === "off";
+
+/** The record line of one result envelope. */
+function entryFor(envelope, nowMs) {
+	return {
+		ts: new Date(nowMs).toISOString(),
+		target: envelope.harness,
+		model: envelope.model === null ? null : redact(envelope.model),
+		effort: envelope.effort,
+		access: envelope.access,
+		ok: envelope.ok,
+		error: envelope.error?.code ?? null,
+		exit_code: envelope.exit_code,
+		duration_ms: envelope.duration_ms,
+		usage: envelope.usage,
+		cost_usd: envelope.cost_usd,
+	};
+}
+
+/**
+ * Append one line. It never throws: the record is a side product, and a full
+ * disk must not turn a finished task into a failed one.
+ */
+function recordUse(env, envelope, nowMs) {
+	try {
+		const file = isOff(env) ? null : usageFile(env);
+		if (!file) return;
+		mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+		appendFileSync(file, `${JSON.stringify(entryFor(envelope, nowMs))}\n`, { mode: 0o600 });
+	} catch {
+		// See the comment above.
+	}
+}
+
+/** Add a number to a sum. The sum stays null until one run reports a value. */
+const add = (sum, value) => (typeof value === "number" && Number.isFinite(value) ? (sum ?? 0) + value : sum);
+
+/** `usage`: totals by target and model. */
+function summarizeUsage(env) {
+	const file = usageFile(env);
+	const report = (fields) => ({ schema: SCHEMA, ok: true, command: "usage", exit_code: 0, file, recording: !isOff(env) && file !== null, skipped_lines: 0, totals: [], ...fields });
+
+	let text = "";
+	try {
+		if (file) text = readFileSync(file, "utf8");
+	} catch (error) {
+		// No file means no runs yet.
+		if (error.code !== "ENOENT") {
+			return report({ ok: false, exit_code: 2, error: { code: "usage", message: `Cannot read the use record: ${error.code ?? "read error"}` } });
+		}
+	}
+
+	const entries = parseJsonLines(text).filter((entry) => typeof entry.target === "string");
+	const groups = new Map();
+	for (const entry of entries) {
+		const model = typeof entry.model === "string" ? entry.model : null;
+		const key = JSON.stringify([entry.target, model]);
+		if (!groups.has(key)) {
+			groups.set(key, { target: entry.target, model, runs: 0, failed: 0, duration_ms: 0, ...Object.fromEntries(TOKEN_FIELDS.map((name) => [name, null])), cost_usd: null, runs_with_cost: 0 });
+		}
+		const total = groups.get(key);
+		total.runs += 1;
+		if (entry.ok !== true) total.failed += 1;
+		total.duration_ms = add(total.duration_ms, entry.duration_ms);
+		for (const name of TOKEN_FIELDS) total[name] = add(total[name], entry.usage?.[name]);
+		total.cost_usd = add(total.cost_usd, entry.cost_usd);
+		if (typeof entry.cost_usd === "number") total.runs_with_cost += 1;
+	}
+
+	const totals = [...groups.values()];
+	// Round the money sums: binary fractions print as 0.30000000000000004.
+	for (const total of totals) if (total.cost_usd !== null) total.cost_usd = Math.round(total.cost_usd * 1e6) / 1e6;
+	const lineCount = text.split("\n").filter((line) => line.trim()).length;
+	return report({ skipped_lines: lineCount - entries.length, totals });
+}
+return { usageFile, recordUse, summarizeUsage };
+})();
+
+// ======================================================================
 // src/dispatch/index.mjs
 __ns_src_dispatch_index_mjs = (() => {
 // Dispatch orchestration: run one task on one target and build the envelope.
@@ -1820,7 +1961,7 @@ __ns_src_dispatch_index_mjs = (() => {
 // The flow of `dispatch`:
 //   depth guard -> request checks -> resolve target -> buildInvocation
 //   -> spawn (no shell, time limit, tree kill) -> write log -> parseOutput
-//   -> envelope.
+//   -> envelope -> use record (only when the target program started).
 // Every outside effect goes through `deps`, so a test can inject a fake spawn
 // function and a temporary folder. No test needs a real target.
 
@@ -1832,6 +1973,7 @@ const { SCHEMA, buildEnvelope, errorEnvelope, DispatchError, truncateText } = __
 const { checkDepth, withDepth } = __ns_src_dispatch_guard_mjs;
 const { HARNESSES, getHarness } = __ns_src_dispatch_harnesses_index_mjs;
 const { PROCESS_VERSION_CACHE, diagnose, readVersion } = __ns_src_dispatch_resolve_mjs;
+const { recordUse } = __ns_src_dispatch_usage_mjs;
 
 /** The real effects. A test replaces any of them. */
 function defaultDeps() {
@@ -1893,6 +2035,15 @@ function writeLog(deps, request, result) {
  */
 async function dispatch(request, overrides = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
+	// One place writes the record, so each way out of a started run is counted.
+	let started = false;
+	const envelope = await runTask(request, deps, () => (started = true));
+	if (started) recordUse(deps.env, envelope, deps.now());
+	return envelope;
+}
+
+/** The flow of `dispatch`. It calls `onStart` when the target program ran. */
+async function runTask(request, deps, onStart) {
 	const startedAt = deps.now();
 	const base = { harness: request.to, model: request.model, effort: request.effort, access: request.access };
 	const fail = (code, message, extra = {}) =>
@@ -1908,6 +2059,8 @@ async function dispatch(request, overrides = {}) {
 	const caps = adapter.capabilities;
 	if (request.resume && !caps.resume) return fail("usage", `${adapter.name} cannot resume a session.`);
 	if (request.schema && !caps.schema) return fail("usage", `${adapter.name} cannot enforce a JSON Schema.`);
+	// A cap that is silently ignored is worse than none.
+	if (request.maxCostUsd && !caps.maxCost) return fail("usage", `${adapter.name} cannot enforce a cost cap. Remove --max-cost, or use --to claude.`);
 	if (request.effort && !caps.efforts.includes(request.effort)) {
 		return fail("usage", `${adapter.name} accepts these effort levels: ${caps.efforts.join(", ")}.`);
 	}
@@ -1948,6 +2101,7 @@ async function dispatch(request, overrides = {}) {
 			input: invocation.stdin ?? undefined,
 			killTree: true,
 		});
+		if (!result.spawnError) onStart();
 		const logFile = writeLog(deps, request, result);
 		const duration = deps.now() - startedAt;
 		const after = { log_file: logFile, duration_ms: duration };
@@ -2094,6 +2248,7 @@ const { checkDepth } = __ns_src_dispatch_guard_mjs;
 const { TARGET_IDS } = __ns_src_dispatch_harnesses_index_mjs;
 const { dispatch, doctor, listModels, listTargets } = __ns_src_dispatch_index_mjs;
 const { validateRequest } = __ns_src_dispatch_request_mjs;
+const { summarizeUsage } = __ns_src_dispatch_usage_mjs;
 
 const HELP = `harness-dispatch ${VERSION}: send a task to a different coding agent CLI.
 
@@ -2102,10 +2257,11 @@ Usage:
          [--model <id>] [--effort <low|medium|high|xhigh|max>]
          [--access <read|write>] [--cwd <dir>] [--resume <session_id>]
          [--schema <JSON Schema file>] [--timeout <seconds>]
-         [--max-chars <n>] [--out <file>]
+         [--max-chars <n>] [--max-cost <usd>] [--out <file>]
   hd list                       Targets, executable paths and versions.
   hd doctor [--to <id>]         Installed, startable, signed in.
   hd models --to <id>           Model ids, where the target can list them.
+  hd usage                      Totals of past runs, by target and model.
   hd help | hd --version
 
 Rules:
@@ -2113,6 +2269,7 @@ Rules:
   - Without --prompt and --prompt-file, the prompt is read from stdin.
   - Access is read-only unless you pass --access write.
   - Defaults: --timeout 600, --max-chars 20000.
+  - --max-cost works for the target claude only.
   - Exit codes: 0 done, 1 target failed, 2 bad usage, 3 target not available,
     4 depth guard refused.
 `;
@@ -2130,6 +2287,7 @@ const VALUE_FLAGS = {
 	"--schema": "schema",
 	"--timeout": "timeout",
 	"--max-chars": "maxChars",
+	"--max-cost": "maxCost",
 	"--out": "out",
 };
 
@@ -2139,6 +2297,7 @@ const COMMAND_FLAGS = {
 	list: [],
 	doctor: ["--to"],
 	models: ["--to"],
+	usage: [],
 };
 
 class UsageError extends Error {}
@@ -2249,6 +2408,11 @@ async function main(argv, io = {}) {
 		}
 
 		if (command === "list") return emit(await listTargets(deps), 0);
+
+		if (command === "usage") {
+			const report = summarizeUsage(env);
+			return emit(report, report.exit_code);
+		}
 
 		if (command === "doctor" || command === "models") {
 			if (flags.to !== undefined && !TARGET_IDS.includes(flags.to)) {

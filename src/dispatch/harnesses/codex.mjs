@@ -53,7 +53,7 @@ const adapter = {
 	cli: "codex",
 	// The model cache of the Codex Desktop app lists the efforts low to max (and
 	// ultra). All five are passed on. The service decides what a model accepts.
-	capabilities: { resume: true, schema: true, models: false, efforts: [...EFFORTS] },
+	capabilities: { resume: true, schema: true, maxCost: false, models: false, efforts: [...EFFORTS] },
 
 	resolve(env) {
 		return resolveNamed("codex", env, { npmShim: true });

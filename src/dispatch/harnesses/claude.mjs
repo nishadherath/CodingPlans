@@ -1,11 +1,13 @@
 // Adapter: Claude Code (`claude`).
 //
-// Flags come from `claude --help` (2.1.316), read on 2026-11-20:
+// Flags come from `claude --help` (2.1.316), read on 2026-11-20, and
+// `--max-budget-usd` from 2.1.354, read on 2026-12-26:
 //   -p                          print mode: one run, no screen
 //   --output-format json        one JSON object on stdout
 //   --permission-prompts none   nobody answers a prompt: it is denied
 //   --permission-mode           manual (read) | acceptEdits (write)
 //   --restricted, --strict-mcp-config, --disallowedTools   read access (below)
+//   --max-budget-usd            the cost cap. It works with -p only.
 // The prompt goes on stdin, so it has no size limit and no quoting problem.
 //
 // Safety: no bypass flag is ever passed (contract section 8, rule 2).
@@ -45,7 +47,7 @@ const adapter = {
 	id: "claude",
 	name: "Claude Code",
 	cli: "claude",
-	capabilities: { resume: true, schema: true, models: false, efforts: [...EFFORTS] },
+	capabilities: { resume: true, schema: true, maxCost: true, models: false, efforts: [...EFFORTS] },
 
 	resolve(env) {
 		return resolveNamed("claude", env);
@@ -61,11 +63,12 @@ const adapter = {
 		if (request.effort) args.push("--effort", request.effort);
 		if (request.resume) args.push("--resume", request.resume);
 		if (request.schema) args.push("--json-schema", schemaText(request.schema));
+		if (request.maxCostUsd) args.push("--max-budget-usd", String(request.maxCostUsd));
 		if (reading) args.push(...READ_DENY_ARGS);
 		return { args, stdin: request.prompt, tempFiles: [] };
 	},
 
-	parseOutput(result) {
+	parseOutput(result, ctx) {
 		const parsed = parseJsonLoose(result.stdout);
 		// Some versions print an array of messages. The last "result" one counts.
 		const object = Array.isArray(parsed) ? parsed.findLast((item) => item?.type === "result") : parsed;
@@ -94,6 +97,16 @@ const adapter = {
 				total_tokens: null,
 			},
 		};
+
+		// The stop at the cost cap. Check it first: the run has no answer, and
+		// the general paths below would not name the cause. This is not
+		// `usage-limit`, which tells the caller to stop using the target.
+		// The shape is not proved by a live run.
+		if (object.subtype === "error_max_budget_usd") {
+			const cap = ctx?.request?.maxCostUsd;
+			const name = cap ? `the cost cap of ${cap} USD (--max-cost)` : "a cost cap";
+			return { ...failure("target-error", `Claude Code stopped at ${name}. The task is not complete.`), ...common };
+		}
 
 		const answer = pickString(object.result);
 		if (object.is_error === true || result.code !== 0) {

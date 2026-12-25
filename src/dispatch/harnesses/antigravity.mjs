@@ -45,7 +45,7 @@ const adapter = {
 	id: "antigravity",
 	name: "Google Antigravity",
 	cli: "agy",
-	capabilities: { resume: true, schema: true, models: true, efforts: [...EFFORTS] },
+	capabilities: { resume: true, schema: true, maxCost: false, models: true, efforts: [...EFFORTS] },
 
 	resolve(env) {
 		const extraDirs = env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, "agy", "bin")] : [];

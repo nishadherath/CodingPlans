@@ -27,6 +27,7 @@ node <skill folder>/scripts/hd.mjs <command> ...                  # the installe
 | `hd models --to <id>` | Model ids. Only Antigravity can list them. For the others the result says so. | No |
 | `hd help` | Print the help. | No |
 | `hd --version` | Print the version (`0.2.3`). | No |
+| `hd usage` | Totals of past runs, by target and model. See [the use record](#the-use-record). | No |
 
 Target ids: `claude`, `codex`, `antigravity`.
 
@@ -49,8 +50,20 @@ The exit code of `doctor` follows the worst target: 3 when a target is not avail
 | `--timeout <seconds>` | A whole number from 1 to 86400. | 600 |
 | `--max-chars <n>` | Cut `text` to this length. | 20000 |
 | `--out <file>` | Also write the envelope to this file. | none |
+| `--max-cost <usd>` | Cost cap for Claude Code only. See [the cost cap](#the-cost-cap). | no cap |
 
 A flag can be given one time only. `--flag=value` is accepted.
+
+## The cost cap
+
+`--max-cost <usd>` sets the most that one run can spend. The value is a positive decimal number, for example `0.5`.
+`hd` passes it to Claude Code as `--max-budget-usd`.
+Codex and Antigravity have no such control. `--max-cost` with one of them is `usage` (exit 2), and no program starts.
+When Claude Code stops at the cap, `ok` is `false`, `error.code` is `target-error`, and the message names the cap.
+The task is not complete. Raise the cap, or make the task smaller.
+
+Limits of the proof: no live run has stopped at a cap. The check uses the result type `error_max_budget_usd` of the Claude Code program.
+Claude Code tests the cap between model calls, so expect that `cost_usd` can be more than the cap.
 
 ## Give the prompt
 
@@ -130,6 +143,28 @@ A dispatched agent can have this skill too. Without a guard, it could dispatch b
 `hd` passes `HARNESS_DISPATCH_DEPTH` plus 1 to the target. A `run` is refused with `depth-exceeded` (exit 4) when the depth is equal to or more than `HARNESS_DISPATCH_MAX_DEPTH`.
 The default maximum is 1. So a dispatched agent cannot dispatch. A depth that is not a number counts as the maximum.
 
+## The use record
+
+After each `run` that started a target program, `hd` adds one JSON line to a file on your machine.
+The file is `~/.harness-dispatch/usage.jsonl`.
+
+A line holds: `ts`, `target`, `model`, `effort`, `access`, `ok`, `error` (the error code or `null`), `exit_code`, `duration_ms`, `usage` and `cost_usd`.
+It holds no prompt, no answer, no file path, no session id and no e-mail address.
+A run that started no program (bad usage, depth guard, target not available) adds no line.
+If `hd` cannot write the file, the result and the exit code do not change.
+
+`hd usage` prints one JSON object with the totals by target and model:
+
+| Field | Meaning |
+|---|---|
+| `file` | The record file. |
+| `recording` | `false` when the record is off. |
+| `skipped_lines` | Lines that `hd` could not read. |
+| `totals[]` | `target`, `model`, `runs`, `failed`, `duration_ms`, the token fields, `cost_usd`, `runs_with_cost`. |
+
+A token or cost total is `null` when no run reported that value. `cost_usd` adds only the runs that reported a cost. `runs_with_cost` gives their number.
+To turn the record off, or to move it, use the [environment variables](#environment-variables). To erase it, delete the file.
+
 ## Environment variables
 
 | Variable | Meaning |
@@ -137,6 +172,8 @@ The default maximum is 1. So a dispatched agent cannot dispatch. A depth that is
 | `HARNESS_DISPATCH_<ID>_PATH` | An absolute path to the program of a target, for example `HARNESS_DISPATCH_CODEX_PATH`. `<ID>` is the upper-case target id. It wins over the search. A relative path or a path with quotes gives `usage`. A path that does not exist gives `not-installed`. |
 | `HARNESS_DISPATCH_DEPTH` | The current depth. `hd` sets it for the target. Do not change it. |
 | `HARNESS_DISPATCH_MAX_DEPTH` | The maximum depth. Default 1. |
+| `HARNESS_DISPATCH_USAGE` | `off` stops the use record. |
+| `HARNESS_DISPATCH_USAGE_FILE` | The path of the use record. Default `~/.harness-dispatch/usage.jsonl`. |
 
 Without the path variable, `hd` finds the program on `PATH` and in known folders. For `codex` it takes the highest version among all copies that it finds. `hd list` shows the one that it chose.
 
