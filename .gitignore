@@ -13,3 +13,7 @@ graft/
 
 # Scratch workspaces of live dispatch tests.
 .hd-live/
+
+# Claude Code: personal settings and the folder of sub-agent worktrees.
+.claude/settings.local.json
+.claude/worktrees/

@@ -29,6 +29,7 @@
   "scripts": {
     "test": "node --test test/*.test.mjs test/dispatch/*.test.mjs",
     "check:bundles": "node scripts/build-dist.mjs --check",
+    "test:quiet": "node --test --test-reporter=dot test/*.test.mjs test/dispatch/*.test.mjs",
     "test:live": "node --test --test-concurrency=1 test/live.test.mjs",
     "build:dist": "node scripts/build-dist.mjs",
     "hd": "node bin/harness-dispatch.mjs",

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.store.org/claude-code-settings.json",
+  "permissions": {
+    "ask": [
+      "Bash(git push *)",
+      "Bash(npm publish *)",
+      "Bash(node scripts/install-skill.mjs *)",
+      "Bash(node bin/harness-dispatch.mjs run *)",
+      "Bash(npm run hd -- run *)",
+      "Bash(node skill/harness-dispatch/scripts/hd.mjs run *)",
+      "Bash(node *hd.mjs run *)",
+      "Bash(npm run test:live *)",
+      "Bash(*CODING_PLANS_LIVE*)",
+      "Bash(node bin/coding-plans.mjs fix *)",
+      "Bash(gh pr create *)",
+      "Bash(gh issue create *)",
+      "PowerShell(git push *)",
+      "PowerShell(npm publish *)",
+      "PowerShell(node scripts/install-skill.mjs *)",
+      "PowerShell(node bin/harness-dispatch.mjs run *)",
+      "PowerShell(npm run hd -- run *)",
+      "PowerShell(node skill/harness-dispatch/scripts/hd.mjs run *)",
+      "PowerShell(node *hd.mjs run *)",
+      "PowerShell(npm run test:live *)",
+      "PowerShell(*CODING_PLANS_LIVE*)",
+      "PowerShell(node bin/coding-plans.mjs fix *)",
+      "PowerShell(gh pr create *)",
+      "PowerShell(gh issue create *)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/ensure-lf.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
