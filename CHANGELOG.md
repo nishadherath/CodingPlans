@@ -2,6 +2,14 @@
 
 Back to the [README](README.md).
 
+## 0.3.0 (2026-12-26)
+
+- Added `hd run --max-cost <usd>`: a cost cap for Claude Code (`--max-budget-usd`). Another target refuses the flag with `usage` (exit 2), because a cap that nothing enforces is worse than none. When Claude Code stops at the cap, the result is `ok` false with `target-error`, and the message names the cap. A live run on Haiku 5.5 with a cap of 0.0001 USD proved the stop on 2026-12-26: the program had spent 0.0059598 USD, so the cost can be above the cap. The test uses the real output (`test/fixtures/claude/real-budget-stop.stdout.json`). Not proved: the cap with `--resume`, and the cap in write mode.
+- Added a local use record: one JSON line for each run that started a target program, in `~/.harness-dispatch/usage.jsonl`. It holds counts and settings only, never prompt or answer text. `HARNESS_DISPATCH_USAGE=off` turns it off. `HARNESS_DISPATCH_USAGE_FILE` moves it. A failure to write never changes the result. Added `hd usage`, which prints the totals by target and model.
+- Project configuration (not part of the skill): `.claude/settings.json` asks before the gated commands of `AGENTS.md` section 6.4 (a safety net, not a boundary) and runs a hook that changes CRLF to LF after each edit (`scripts/ensure-lf.mjs`). New script `npm run test:quiet` prints 226 bytes for a passing run, against about 14,600 bytes for `npm test`.
+- Records: [the results of stages O1, O3, O4 and O6](docs/analysis/2026-12-26-o-stage-results.md) (baseline, prompt audit, listing cost, model and effort table) and the plan file of this work in `docs/dispatch/`.
+- The installed skill copies are version 0.2.3 until the operator runs the installer.
+
 ## Documentation update (2026-12-06, no tag)
 
 - New document: `docs/analysis/2026-12-06-project-analysis.md`. It describes the deliverables, the operation, the assessment, the status and the proposed improvements with their order. It supersedes `docs/analysis/2026-11-20-project-assessment.md`, which stays as the record of the legacy defects.
