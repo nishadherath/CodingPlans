@@ -62,7 +62,7 @@ Your shell tool stops a command at its own limit. In Claude Code the default is 
 Also use `--out <file>`, so that a long run leaves its result on disk. Note that `hd` writes that file at the end of the run.
 If the caller stops `hd`, the target stops too, but the work is lost and the plan quota is used. On POSIX this is true for SIGTERM, SIGINT and SIGHUP. SIGKILL cannot be handled: the target then keeps running. On Windows a helper process of the target (for example a shell command) can keep running. The details are in [safety](safety.md#when-hd-stops-before-the-target).
 `hd doctor` probes the targets in parallel. With a slow first start on a loaded machine it can need more than 200 seconds. Give it a shell limit of 240 seconds.
-After a timeout, `hd` needs about 1 second to stop the target, and at most about 48 seconds on a very loaded machine. So `--timeout 540` stays below a shell limit of 600 seconds.
+After a timeout, `hd` needs about 3 seconds to stop the target, and at most about 48 seconds on a very loaded machine. When the target ends but a helper holds its output, `hd` waits for 5 to 30 seconds more. So `--timeout 540` stays below a shell limit of 600 seconds.
 
 ## The cost cap
 
@@ -125,6 +125,7 @@ Each `run` prints the same fields, for a success and for a failure.
 | `exit_code` | The exit code of `hd`. |
 | `error` | `null`, or `{ "code", "message" }`. |
 | `denied_actions` | Actions that the target denied, for example `"command: Bash"`. `[]` when none. |
+| `helper_may_run` | `true` when a helper process of the target can still run, as far as `hd` can see. `false` is not a proof that none runs. See [safety](safety.md#what-helper_may_run-says). |
 | `log_file` | The raw `stdout` and `stderr` of the target. `null` when no file was written. |
 
 The log file is in a folder for your user in the temporary folder of the operating system: `harness-dispatch-<user id or name>/`. A hyphen in the name becomes `_`. The file can hold private code.

@@ -95,6 +95,7 @@ export function buildEnvelope(fields = {}) {
 		exit_code: exitCodeFor(error),
 		error,
 		denied_actions: normalizeDenied(fields.denied_actions),
+		helper_may_run: fields.helper_may_run === true,
 		log_file: fields.log_file ?? null,
 	};
 }

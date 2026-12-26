@@ -1,13 +1,14 @@
-// Stop a process tree on Windows without WMI.
+// Stop a process tree on Windows with process snapshots.
 //
-// Why: `taskkill /T` reads the process list from WMI. On a very loaded machine
-// that query is cancelled after about 30 seconds ("ERROR: Call cancelled",
-// measured on 2026-12-26), taskkill stops nothing, and the helpers of a target
-// run on. The Toolhelp snapshot of kernel32 has no such limit. Node cannot call
-// it without native code, so the PowerShell that is part of Windows does it.
+// Why not `taskkill /T`: it makes one process list and kills later, so a helper
+// that starts in between runs on. And it reads the list from WMI: on a very loaded
+// machine that query is cancelled after about 30 seconds ("ERROR: Call cancelled",
+// measured on 2026-12-26), and taskkill stops nothing. The Toolhelp snapshot of
+// kernel32 is fast, so this program can look again after each round. Node cannot
+// call it without native code, so the PowerShell that is part of Windows does it.
 //
-// Why not only this way: PowerShell starts more slowly than taskkill, and a
-// policy can forbid `Add-Type`. So `killTree` uses it as the second way.
+// Why not only this way: a policy can forbid `Add-Type`, and PowerShell can start
+// slowly. So `killTree` keeps taskkill as the fallback.
 
 import { join } from "node:path";
 
@@ -40,12 +41,19 @@ public static int[] Pairs() {
  */
 const DONE = 42;
 
+/** Exit code: another program has the id of the root now. A stop by that id would hit it. */
+export const FOREIGN_ID = 3;
+
+/** Exit code: after all rounds, processes of the tree still run. */
+export const STILL_THERE = 4;
+
 /**
  * The PowerShell program. Exit code DONE: a snapshot shows no process of the tree.
+ * Exit code 1 is an error of PowerShell itself, for example a policy.
  *
  * Windows uses process ids again. Three rules keep other programs safe:
- *   - The root must have started while `execute` started it. Exit code 3: another
- *     program has its id now.
+ *   - The root must have started while `execute` started it. Else the exit code is
+ *     FOREIGN_ID.
  *   - Each other process must have started after its parent. Windows keeps the id
  *     of a parent that is gone, so an old program can point to an id that a new
  *     process of the tree has now.
@@ -66,14 +74,14 @@ $held = @{}
 $start = @{ $root = $from }
 $first = Open-Held $root
 if ($first) {
-	if ($first.StartTime -lt $from -or $first.StartTime -gt $to) { exit 3 }
+	if ($first.StartTime -lt $from -or $first.StartTime -gt $to) { exit ${FOREIGN_ID} }
 	$held[$root] = $first
 	$start[$root] = $first.StartTime
 } else {
 	Start-Sleep -Milliseconds 100
 	$there = $true
 	try { $null = [Diagnostics.Process]::GetProcessById($root) } catch { $there = $false }
-	if ($there) { exit 3 }
+	if ($there) { exit ${FOREIGN_ID} }
 }
 for ($round = 0; $round -lt 50; $round++) {
 	$pairs = [Hd.Snapshot]::Pairs()
@@ -95,7 +103,7 @@ for ($round = 0; $round -lt 50; $round++) {
 	foreach ($process in $left) { try { $process.Kill() } catch { } }
 	Start-Sleep -Milliseconds 100
 }
-exit 1`;
+exit ${STILL_THERE}`;
 
 /**
  * The command that stops the tree of `root`.

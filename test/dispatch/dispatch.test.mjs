@@ -103,6 +103,47 @@ test("timeout gives the timeout error and exit code 1", async () => {
 	}
 });
 
+test("helper_may_run comes from the runner, for a success, a timeout and a failure", async () => {
+	const box = sandbox();
+	try {
+		const run = async (result) => dispatch(makeRequest({ cwd: box.dir }), { env: box.env, exec: fakeExec(makeResult(result)), tmpRoot: box.tmpRoot });
+		const answer = { stdout: fixture("claude", "synthetic-success.json") };
+		const clean = await run(answer);
+		assert.deepEqual([clean.ok, clean.helper_may_run], [true, false]);
+		const held = await run({ ...answer, helperMayRun: true });
+		assert.deepEqual([held.ok, held.text, held.helper_may_run], [true, "OK", true], "the task is finished, and a helper runs on");
+		const failed = await run({ stdout: "I am not JSON", helperMayRun: true });
+		assert.deepEqual([failed.error.code, failed.helper_may_run], ["bad-output", true]);
+
+		const timedOut = { code: null, signal: "SIGKILL", timedOut: true };
+		const stopped = await run(timedOut);
+		assert.equal(stopped.helper_may_run, false);
+		assert.doesNotMatch(stopped.error.message, /helper_may_run/);
+		const unsure = await run({ ...timedOut, helperMayRun: true });
+		assert.equal(unsure.helper_may_run, true);
+		assert.match(unsure.error.message, /helper_may_run.*docs\/safety\.md/);
+	} finally {
+		box.cleanup();
+	}
+});
+
+// The server list of a Codex read run starts the same program, so its helpers count too.
+test("helper_may_run also covers the call that prepares a run", async () => {
+	const box = sandbox();
+	try {
+		const exec = fakeExec((command, args) => (args[0] === "mcp" ? makeResult({ stdout: "[]", helperMayRun: true }) : makeResult({ stdout: fixture("codex", "synthetic-events.jsonl") })));
+		const envelope = await dispatch(makeRequest({ to: "codex", cwd: box.dir }), { env: box.env, exec, tmpRoot: box.tmpRoot });
+		assert.deepEqual([envelope.ok, envelope.helper_may_run], [true, true]);
+
+		const broken = fakeExec(makeResult({ code: null, timedOut: true, helperMayRun: true }));
+		const refused = await dispatch(makeRequest({ to: "codex", cwd: box.dir }), { env: box.env, exec: broken, tmpRoot: box.tmpRoot });
+		assert.equal(broken.calls.length, 1, "the run did not start");
+		assert.deepEqual([refused.error.code, refused.helper_may_run], ["target-error", true]);
+	} finally {
+		box.cleanup();
+	}
+});
+
 test("output that is not JSON gives bad-output", async () => {
 	const box = sandbox();
 	try {

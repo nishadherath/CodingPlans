@@ -86,6 +86,7 @@ Do not put secrets in a prompt. The target keeps its own session history, and `h
 | `model`, `harness`, `access` | What did the work. |
 | `error` | `null`, or `{ code, message }`. |
 | `denied_actions` | Actions that the target denied, such as `"command: Bash"`. `[]` when none. |
+| `helper_may_run` | `true`: a process that the target started can still run. Tell the operator. |
 | `log_file` | The raw output of the target. Read it when `text` is cut or `error` is unclear. |
 
 Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`, `not-authenticated`,

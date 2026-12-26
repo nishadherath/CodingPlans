@@ -5,12 +5,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 import { execute, killTree, run } from "../../src/util/exec.mjs";
+import { powershellPath, snapshotStop } from "../../src/util/windows-tree.mjs";
 
 const node = process.execPath;
 
@@ -66,6 +67,26 @@ test("execute reports a missing program in spawnError and does not reject", asyn
 
 const LIMIT_MS = 987_654;
 
+/**
+ * Call `start` and hold the timer of exactly `ms` that it sets. `fire` runs its
+ * callback now. `timer` is what the code under test holds.
+ */
+function holdTimer(ms, start) {
+	const realSetTimeout = globalThis.setTimeout;
+	const timer = {};
+	let held;
+	globalThis.setTimeout = (callback, delay, ...rest) => {
+		if (delay !== ms) return realSetTimeout(callback, delay, ...rest);
+		held = callback;
+		return timer;
+	};
+	try {
+		return { pending: start(), fire: () => held(), timer };
+	} finally {
+		globalThis.setTimeout = realSetTimeout;
+	}
+}
+
 /** The longest wait for the two Node programs of a tree. On a very loaded machine one start needed more than 60 seconds. */
 const START_LIMIT_MS = 150_000;
 
@@ -93,12 +114,13 @@ function readPid(dir, name) {
 /** A temporary folder. After the test, stop each process that wrote its id there, then delete it. */
 function treeFolder(t) {
 	const dir = mkdtempSync(join(tmpdir(), "hd-exec-test-"));
-	t.after(() => {
-		for (const name of ["child", "grandchild"]) {
-			const pid = readPid(dir, name);
+	t.after(async () => {
+		for (const file of readdirSync(dir).filter((name) => name.endsWith(".pid"))) {
+			const pid = readPid(dir, file.slice(0, -4));
 			if (pid && alive(pid)) process.kill(pid, "SIGKILL");
 		}
-		rmSync(dir, { recursive: true, force: true });
+		// Windows refuses the delete while a stopped program still leaves.
+		rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 	});
 	return dir;
 }
@@ -114,21 +136,15 @@ async function assertGone(pids) {
 
 test("execute: a timeout stops the whole process tree", { timeout: 280_000 }, async (t) => {
 	const dir = treeFolder(t);
-	const realSetTimeout = globalThis.setTimeout;
-	let fireLimit;
-	globalThis.setTimeout = (callback, ms, ...rest) => (ms === LIMIT_MS ? ((fireLimit = callback), undefined) : realSetTimeout(callback, ms, ...rest));
-	let pending;
-	try {
-		pending = execute(node, ["-e", treeProgram(dir)], { timeoutMs: LIMIT_MS, killTree: true });
-	} finally {
-		globalThis.setTimeout = realSetTimeout;
-	}
+	const { pending, fire } = holdTimer(LIMIT_MS, () => execute(node, ["-e", treeProgram(dir)], { timeoutMs: LIMIT_MS, killTree: true }));
 	assert.ok(await waitFor(() => readPid(dir, "child") && readPid(dir, "grandchild"), START_LIMIT_MS), "the grandchild must have started");
 	const pids = [readPid(dir, "child"), readPid(dir, "grandchild")];
 	assert.deepEqual(pids.map(alive), [true, true]);
 
-	fireLimit();
-	assert.equal((await pending).timedOut, true);
+	fire();
+	const result = await pending;
+	assert.equal(result.timedOut, true);
+	assert.equal(result.helperMayRun, false, "the stop of the whole tree is confirmed");
 	await assertGone(pids);
 });
 
@@ -154,7 +170,6 @@ test("execute: the tree is stopped when the caller ends at once after a timeout"
 	await assertGone([readPid(dir, "child"), readPid(dir, "grandchild")]);
 });
 
-// On a very loaded machine taskkill ends with "ERROR: Call cancelled" and stops nothing.
 const windowsOnly = { skip: process.platform === "win32" ? false : "taskkill and the snapshot are Windows rules", timeout: 280_000 };
 
 /** Start the tree of `treeProgram` and wait until both processes run. */
@@ -166,16 +181,181 @@ async function startTree(dir) {
 	return { child, started, pids: [readPid(dir, "child"), readPid(dir, "grandchild")] };
 }
 
-test("killTree on Windows stops the tree also when taskkill fails", windowsOnly, async (t) => {
-	const { child, started, pids } = await startTree(treeFolder(t));
-	// Node refuses the arguments of taskkill and ends with an error code.
-	await killTree(child, { started, taskkill: node });
+// ------------------------------------------- the two ways of the Windows stop
+//
+// These tests replace the two programs by small Node programs, so they run on
+// each system (`platform: "win32"` selects the Windows code).
+
+/** A stand-in for one way. It writes its process id to `<name>.pid`, then runs `program`. */
+const fakeWay = (dir, name, program, done) => () => ({
+	command: node,
+	args: ["-e", `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(join(dir, `${name}.pid`))}, String(process.pid)); ${program}`],
+	env: process.env,
+	detached: false,
+	done,
+});
+const snapshotEnds = (dir, code) => fakeWay(dir, "snapshot", `process.exit(${code})`, 42);
+const taskkillEnds = (dir, code) => fakeWay(dir, "taskkill", `process.exit(${code})`, 0);
+const LIVE = "setTimeout(() => {}, 200000)";
+/** A delay that no test reaches: only an event can then start the second way. */
+const NEVER_MS = 250_000;
+
+/** A child that lives, for the stand-ins. */
+function startChild(t) {
+	const child = spawn(node, ["-e", LIVE], { stdio: "ignore" });
+	t.after(() => child.kill("SIGKILL"));
+	const now = Date.now();
+	return { child, options: { platform: "win32", started: { from: now, to: now } } };
+}
+
+const bounded = { timeout: 280_000 };
+
+test("Windows stop: the snapshot way goes first, and its success needs no taskkill", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const { child, options } = startChild(t);
+	const confirmed = await killTree(child, { ...options, snapshot: snapshotEnds(dir, 42), taskkill: taskkillEnds(dir, 0), aloneMs: NEVER_MS });
+	assert.equal(confirmed, true);
+	assert.equal(readPid(dir, "taskkill"), 0, "taskkill did not start");
+	assert.equal(alive(child.pid), true, "the direct child is left to the way that reported success");
+});
+
+test("Windows stop: taskkill starts at once when the snapshot way fails", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const { child, options } = startChild(t);
+	const confirmed = await killTree(child, { ...options, snapshot: snapshotEnds(dir, 1), taskkill: taskkillEnds(dir, 0), aloneMs: NEVER_MS });
+	assert.equal(confirmed, true);
+	assert.ok(readPid(dir, "snapshot") && readPid(dir, "taskkill"), "both ways ran");
+});
+
+test("Windows stop: when both ways fail, the direct child stops and the result is not confirmed", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const { child, options } = startChild(t);
+	const confirmed = await killTree(child, { ...options, snapshot: snapshotEnds(dir, 1), taskkill: taskkillEnds(dir, 128), aloneMs: NEVER_MS });
+	assert.equal(confirmed, false);
+	assert.ok(await waitFor(() => child.exitCode !== null || child.signalCode !== null), "the direct child is stopped");
+});
+
+// Exit code 3: the id of the target belongs to another program now. taskkill knows only the id.
+// Exit code 4: processes of the tree refuse to stop. taskkill has no more rights than the snapshot way.
+for (const code of [3, 4]) {
+	test(`Windows stop: exit code ${code} of the snapshot way never starts taskkill`, bounded, async (t) => {
+		const dir = treeFolder(t);
+		const { child, options } = startChild(t);
+		const confirmed = await killTree(child, { ...options, snapshot: snapshotEnds(dir, code), taskkill: taskkillEnds(dir, 0), aloneMs: NEVER_MS });
+		assert.equal(confirmed, false);
+		assert.equal(readPid(dir, "taskkill"), 0, "taskkill did not start");
+	});
+}
+
+test("Windows stop: taskkill does not start when the child has ended, because its id is free", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const child = { pid: 999_999, exitCode: null, signalCode: null, kill() {} };
+	const now = Date.now();
+	const snapshot = () => ((child.exitCode = 0), snapshotEnds(dir, 1)());
+	const confirmed = await killTree(child, { platform: "win32", started: { from: now, to: now }, snapshot, taskkill: taskkillEnds(dir, 0), aloneMs: 1 });
+	assert.equal(confirmed, false);
+	assert.equal(readPid(dir, "taskkill"), 0, "taskkill did not start");
+});
+
+test("Windows stop: beside a slow snapshot way, the success of taskkill ends the wait", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const { child, options } = startChild(t);
+	// taskkill reports success only when the slow way runs, so the test sees the end of both.
+	const slow = JSON.stringify(join(dir, "snapshot.pid"));
+	const taskkill = fakeWay(dir, "taskkill", `setInterval(() => { if (fs.existsSync(${slow}) && fs.readFileSync(${slow}, 'utf8')) process.exit(0); }, 20)`, 0);
+	const confirmed = await killTree(child, { ...options, snapshot: fakeWay(dir, "snapshot", LIVE, 42), taskkill, aloneMs: 100 });
+	assert.equal(confirmed, true);
+	await assertGone([readPid(dir, "snapshot")]);
+});
+
+test("Windows stop: after the success of taskkill, the snapshot way still gets time to find new helpers", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const { child, options } = startChild(t);
+	// The snapshot way ends some time after taskkill, and it says that processes are left.
+	const done = JSON.stringify(join(dir, "taskkill.pid"));
+	const snapshot = fakeWay(dir, "snapshot", `setInterval(() => { if (fs.existsSync(${done})) setTimeout(() => process.exit(4), 300); }, 20)`, 42);
+	// `aloneMs` is also the time that the snapshot way gets after a success of taskkill.
+	assert.equal(await killTree(child, { ...options, snapshot, taskkill: taskkillEnds(dir, 0), aloneMs: 5000 }), false, "the later and better knowledge wins");
+});
+
+test("Windows stop: the wait ends after 45 seconds, both ways are stopped, and the result is not confirmed", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const { child, options } = startChild(t);
+	// The held timer has the default limit, so the test also proves its value.
+	const { pending, fire } = holdTimer(45_000, () => killTree(child, { ...options, snapshot: fakeWay(dir, "snapshot", LIVE, 42), taskkill: fakeWay(dir, "taskkill", LIVE, 0), aloneMs: 100 }));
+	assert.ok(await waitFor(() => readPid(dir, "snapshot") && readPid(dir, "taskkill"), START_LIMIT_MS), "both ways run");
+	fire();
+	assert.equal(await pending, false);
+	await assertGone([readPid(dir, "snapshot"), readPid(dir, "taskkill")]);
+	assert.ok(await waitFor(() => child.exitCode !== null || child.signalCode !== null), "the direct child is stopped");
+});
+
+// ------------------------------------------------- the real programs of Windows
+
+test("killTree on Windows stops the tree with the snapshot way while taskkill fails beside it", windowsOnly, async (t) => {
+	const dir = treeFolder(t);
+	const { child, started, pids } = await startTree(dir);
+	assert.equal(await killTree(child, { started, taskkill: taskkillEnds(dir, 1), aloneMs: 0 }), true);
 	await assertGone(pids);
+});
+
+test("killTree on Windows stops the tree with taskkill when a policy forbids Add-Type", windowsOnly, async (t) => {
+	const { child, started, pids } = await startTree(treeFolder(t));
+	let code;
+	const snapshot = (...given) => {
+		const way = snapshotStop(...given);
+		// An application control policy (AppLocker, WDAC) puts PowerShell in this language mode.
+		way.args.push(`$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n${way.args.pop()}`);
+		code = spawnSync(way.command, way.args, { env: way.env, windowsHide: true }).status;
+		return way;
+	};
+	assert.equal(await killTree(child, { started, snapshot, aloneMs: NEVER_MS }), true);
+	assert.equal(code, 1, "the policy stops the program, and no code of its own says so");
+	await assertGone(pids);
+});
+
+test("killTree on Windows stops the tree with taskkill when the snapshot way is slow", windowsOnly, async (t) => {
+	const dir = treeFolder(t);
+	const { child, started, pids } = await startTree(dir);
+	assert.equal(await killTree(child, { started, snapshot: fakeWay(dir, "snapshot", LIVE, 42), aloneMs: 0 }), true);
+	await assertGone(pids);
+});
+
+// taskkill makes one process list and kills later. With taskkill first, 25 to 31 of the long-lived
+// helpers stayed, and taskkill reported success (4 runs, 2026-12-27). A helper that ends by itself
+// during the stop makes taskkill report an error, so the mixed case takes another path.
+for (const [kind, seconds] of [["long-lived", "'60'"], ["short-lived and long-lived", "count % 2 ? '2' : '60'"]]) test(`killTree on Windows leaves no helper of a target that starts a new ${kind} one every 15 ms`, windowsOnly, async (t) => {
+	const dir = treeFolder(t);
+	// A copy of a small Windows program, with a name of its own: the name finds each process of
+	// this test and no other one. Each ends by itself, after 1 second or after 1 minute.
+	const name = `hd-burst-${process.pid}-${seconds.length}`;
+	const program = join(dir, `${name}.exe`);
+	copyFileSync(join(process.env.SystemRoot, "System32", "PING.EXE"), program);
+	const list = () => {
+		const found = spawnSync(powershellPath(), ["-NoProfile", "-Command", `"ids"; Get-Process -Name ${name} -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited } | ForEach-Object Id`], { encoding: "utf8", windowsHide: true });
+		const [head, ...ids] = found.stdout.trim().split(/\s+/);
+		assert.equal(head, "ids", found.stderr);
+		return ids.map(Number);
+	};
+	t.after(() => {
+		for (const pid of list()) process.kill(pid, "SIGKILL");
+	});
+	const burst = `let count = 0; const timer = setInterval(() => {
+		if (count === 300) return clearInterval(timer);
+		require('child_process').spawn(${JSON.stringify(program)}, ['-n', ${seconds}, '127.0.0.1'], { stdio: 'ignore', detached: true });
+		if (++count === 5) require('fs').writeFileSync(${JSON.stringify(join(dir, "child.pid"))}, String(process.pid));
+	}, 15); setTimeout(() => {}, 200000);`;
+	const from = Date.now();
+	const child = spawn(node, ["-e", burst], { stdio: "ignore" });
+	const started = { from, to: Date.now() };
+	assert.ok(await waitFor(() => readPid(dir, "child"), START_LIMIT_MS), "the target must have started");
+	// The load of the machine must not decide which way does the work.
+	assert.equal(await killTree(child, { started, aloneMs: NEVER_MS, limitMs: NEVER_MS }), true);
+	assert.deepEqual(list(), [], "a helper is still running");
 });
 
 test("the snapshot way never stops a process that started at another time", windowsOnly, async (t) => {
 	const { child, started, pids } = await startTree(treeFolder(t));
-	const { snapshotStop } = await import("../../src/util/windows-tree.mjs");
 	const hour = 3_600_000;
 	// The id of the child, with a start time one hour away: this is what a reused id looks like.
 	// Both at the same time: PowerShell can need more than a minute to start on a loaded machine.
@@ -193,7 +373,6 @@ test("the snapshot way spares a program that is older than its parent id", windo
 	const old = spawn(node, ["-e", "setTimeout(() => {}, 300000)"], { stdio: "ignore" });
 	t.after(() => old.kill());
 	const { child, started, pids } = await startTree(treeFolder(t));
-	const { snapshotStop } = await import("../../src/util/windows-tree.mjs");
 	const { command, args, env, done } = snapshotStop(child.pid, started);
 	const program = args.pop();
 	const list = "[Hd.Snapshot]::Pairs()";
@@ -217,6 +396,111 @@ test("killTree on Windows does not use the id of a child that has ended", async 
 	assert.equal(await attempted({ exitCode: null, signalCode: null }), true, "a child that runs is stopped");
 	assert.equal(await attempted({ exitCode: 0, signalCode: null }), false);
 	assert.equal(await attempted({ exitCode: null, signalCode: "SIGKILL" }), false);
+});
+
+// ------------------------------ a target that ended before its output is closed
+
+/**
+ * Program text: a target that starts a helper on its own output, waits until the
+ * helper runs, prints "answer" and ends with code 7. The helper gets the process
+ * id of the target in `target`, then runs `program`.
+ *
+ * On Windows the helper is detached, because the job of a Node target stops the
+ * others. On POSIX it stays in the process group of the target.
+ */
+function targetWithHelper(dir, program) {
+	const file = JSON.stringify(join(dir, "helper.pid"));
+	const helper = `const fs = require('fs'); const target = Number(process.argv[1]); const gone = () => { try { process.kill(target, 0); return false; } catch { return true; } }; fs.writeFileSync(${file}, String(process.pid)); setTimeout(() => process.exit(), 200000); ${program}`;
+	return `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helper)}, String(process.pid)], { stdio: ['ignore', 'inherit', 'inherit'], detached: ${process.platform === "win32"} }).unref();
+		const timer = setInterval(() => { if (!require('fs').existsSync(${file})) return; clearInterval(timer); console.log('answer'); process.exitCode = 7; }, 20);`;
+}
+
+test("execute gives the real result of a finished target when a helper holds its output", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const result = await execute(node, ["-e", targetWithHelper(dir, "")], { killTree: true, timeoutMs: NEVER_MS, outputWaitMs: 500 });
+	assert.deepEqual([result.code, result.signal, result.stdout.trim(), result.timedOut, result.helperMayRun], [7, null, "answer", false, true]);
+	assert.equal(alive(readPid(dir, "helper")), true, "the helper can be a server that the task had to start");
+});
+
+// An open pipe keeps a Node process alive. `hd` must end while the helper runs on.
+test("a caller of execute can end while a helper of the target holds the output", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const caller = `
+		const { execute } = await import(${JSON.stringify(new URL("../../src/util/exec.mjs", import.meta.url).href)});
+		const result = await execute(process.execPath, ["-e", ${JSON.stringify(targetWithHelper(dir, ""))}], { killTree: true, outputWaitMs: 300 });
+		console.log(result.code, result.helperMayRun);`;
+	const result = await execute(node, ["--input-type=module", "-e", caller], { timeoutMs: START_LIMIT_MS });
+	assert.equal(result.stdout.trim(), "7 true", result.stderr);
+	assert.equal(result.timedOut, false);
+	assert.equal(alive(readPid(dir, "helper")), true);
+});
+
+test("execute waits 5 seconds for the output of a finished target, and the time limit does not count then", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const { pending, timer } = holdTimer(LIMIT_MS, () => execute(node, ["-e", targetWithHelper(dir, "")], { killTree: true, timeoutMs: LIMIT_MS }));
+	let cleared = 0;
+	const realClearTimeout = globalThis.clearTimeout;
+	globalThis.clearTimeout = (given) => {
+		if (given === timer) cleared ||= Date.now();
+		realClearTimeout(given);
+	};
+	t.after(() => (globalThis.clearTimeout = realClearTimeout));
+	const result = await pending;
+	assert.ok(cleared && Date.now() - cleared > 4000, "the time limit ends with the target, before the result");
+	assert.deepEqual([result.code, result.timedOut, result.helperMayRun], [7, false, true]);
+	assert.ok(result.durationMs >= 5000, `${result.durationMs} ms`);
+});
+
+test("execute keeps output that still flows after the end of the target", bounded, async (t) => {
+	const dir = treeFolder(t);
+	// 40 lines in 8 seconds: more than the wait of 5 seconds, which each line starts again.
+	const flow = "let n = 0; setInterval(() => { if (!gone()) return; console.log('line' + ++n); if (n === 40) process.exit(); }, 200)";
+	const result = await execute(node, ["-e", targetWithHelper(dir, flow)], { killTree: true, timeoutMs: NEVER_MS });
+	assert.match(result.stdout, /answer[^]*line1\b[^]*line40\b/);
+	assert.deepEqual([result.code, result.helperMayRun], [7, false], "the output closed, so no helper holds it");
+});
+
+test("execute ends the wait at its bound when a helper writes for ever", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const flow = "process.stdout.on('error', () => {}); setInterval(() => console.log('noise'), 50)";
+	const result = await execute(node, ["-e", targetWithHelper(dir, flow)], { killTree: true, timeoutMs: NEVER_MS, outputWaitMs: NEVER_MS, outputLimitMs: 1000 });
+	assert.deepEqual([result.code, result.timedOut, result.helperMayRun], [7, false, true]);
+	assert.match(result.stdout, /answer/);
+});
+
+// On a loaded machine this process can sleep longer than the wait. Then the timer is due, and the
+// output is in the pipe but not read. The test stops the event loop to make this state. `execute`
+// needs no code for it, because Node reads the pipe before it runs the due timer.
+test("execute reads the output that is in the pipe before it ends the wait", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const late = join(dir, "late");
+	const flow = `const timer = setInterval(() => { if (!gone()) return; clearInterval(timer); setTimeout(() => { console.log('late line'); fs.writeFileSync(${JSON.stringify(late)}, ''); }, 1000); }, 20)`;
+	const pending = execute(node, ["-e", targetWithHelper(dir, flow)], { killTree: true, timeoutMs: NEVER_MS, outputWaitMs: 3000 });
+	assert.ok(await waitFor(() => existsSync(join(dir, "helper.pid")), START_LIMIT_MS));
+	const cell = new Int32Array(new SharedArrayBuffer(4));
+	setTimeout(() => {
+		const end = Date.now() + 60_000;
+		while (!existsSync(late) && Date.now() < end) Atomics.wait(cell, 0, 0, 50);
+		Atomics.wait(cell, 0, 0, 3200);
+	}, 700);
+	const result = await pending;
+	assert.match(result.stdout, /late line/);
+	assert.equal(result.code, 7);
+});
+
+test("execute reports a helper that still holds the output after the stop of the tree", bounded, async (t) => {
+	const dir = treeFolder(t);
+	// The parent of the helper ends before the stop, and the helper has its own session (POSIX).
+	const helper = `require('fs').writeFileSync(${JSON.stringify(join(dir, "helper.pid"))}, String(process.pid)); ${LIVE}`;
+	const start = (program) => `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(program)}], { stdio: ['ignore', 'inherit', 'inherit'], detached: true }).unref();`;
+	const { pending, fire } = holdTimer(LIMIT_MS, () => execute(node, ["-e", `${start(start(helper))} ${LIVE}`], { killTree: true, timeoutMs: LIMIT_MS, graceMs: 200 }));
+	assert.ok(await waitFor(() => readPid(dir, "helper"), START_LIMIT_MS), "the helper must have started");
+	// Give the parent of the helper time to end.
+	await new Promise((resolve) => setTimeout(resolve, 1500));
+	fire();
+	const result = await pending;
+	assert.deepEqual([result.timedOut, result.helperMayRun], [true, true]);
+	assert.equal(alive(readPid(dir, "helper")), true, "this helper is a known limit (docs/safety.md)");
 });
 
 test("run keeps its legacy behaviour: rejects on non-zero, timeout and spawn failure", async () => {
