@@ -1,6 +1,6 @@
 # Live status
 
-Last update: 2026-12-26, for release 0.4.1 (the open items of 0.4.0), by the maintainer session (`claude-opus-5-6`). The update before this one was the same day (release 0.4.0).
+Last update: 2026-12-27, for the Linux run of release 0.4.1, by the maintainer session (`claude-opus-5-6`). The update before this one was on 2026-12-26 (release 0.4.1).
 
 The hub session updates this file at each handoff and at each gate. Section 6 of `AGENTS.md` gives the rules.
 
@@ -18,7 +18,7 @@ Start with the [README](../README.md). The specification is [design/harness-disp
 - **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. No part of that work is approved.
 - **Optimization plan:** [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) names the skills that lower the cost of the work, gives a model and effort policy, and proposes the stages O0 to O6. The operator approved its stages on 2026-12-26. Results: [analysis/2026-12-26-o-stage-results.md](analysis/2026-12-26-o-stage-results.md) (baseline, prompt audit, listing cost, model and effort table). The acceptance review is [dispatch/2026-12-26-acceptance.md](dispatch/2026-12-26-acceptance.md).
 - **Targets on 2026-12-06:** Claude Code 2.1.316 and Codex 0.167.0-alpha.4.1, the same versions as the proof. **Antigravity is 1.5.23, and the proof is for 1.5.13.** The read mapping of Antigravity is not proved for 1.5.23.
-- **Tests:** 283 tests. Windows: 267 pass, 0 fail, 16 skipped. Linux (Kali in WSL2, Node 22.23.0), last full run on the code of commit `b1b4b18` (280 tests): 265 pass, 1 fail, 14 skipped. The failure was a wrong count in a new test, corrected in that commit and passed on Windows. The code after it (the second way to stop a tree on Windows) has not run on Linux: WSL did not start on the loaded machine. Its POSIX path did not change. Eight skips are the opt-in live tests of the legacy tool. The others need the other system. The bundles are current. Checked on 2026-12-26, on a machine at 100 percent CPU. `npm run test:quiet` prints about 300 bytes for a passing run.
+- **Tests:** 283 tests. Windows: 267 pass, 0 fail, 16 skipped. Linux (Kali in WSL2, Node 22.23.0): 266 pass, 0 fail, 17 skipped, on commit `f9377f6`, which has the code of the tag `v0.4.1`. Eight skips are the opt-in live tests of the legacy tool. The others need the other system. The bundles are current. Checked on Windows on 2026-12-26, on a machine at 100 percent CPU, and on Linux on 2026-12-27. `npm run test:quiet` prints about 300 bytes for a passing run.
 
 ## Install record
 
@@ -85,7 +85,7 @@ The user document for these limits is [safety.md](safety.md).
 - Antigravity read runs: MCP and browser tools were not tested.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after approval.
-- Live runs were made on Windows 11 only. The test suite passes on Linux too (Kali in WSL2, Node 22.23.0, 2026-12-26), with fake targets. macOS is not tested.
+- Live runs were made on Windows 11 only. The test suite passes on Linux too (Kali in WSL2, Node 22.23.0, 2026-12-27), with fake targets. macOS is not tested.
 - A helper process of a target can keep running in some cases, for example: it starts while `taskkill` works, its parent ended before the stop, `hd` is killed on Windows, or it makes its own session on POSIX. See [safety.md](safety.md#when-hd-stops-before-the-target).
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service. The skill selects the newest `codex` program that it finds.
 - OpenCode finds the skill in two folders and writes one warning about the duplicate name.
