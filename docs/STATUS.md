@@ -1,6 +1,6 @@
 # Live status
 
-Last update: 2026-12-26, after release 0.4.0 (stage P1 and `cache_write_tokens`), by the maintainer session (`claude-sonnet-5-5`, set by the operator). The update before this one was the same day (release 0.3.1).
+Last update: 2026-12-26, for release 0.4.1 (the open items of 0.4.0), by the maintainer session (`claude-opus-5-6`). The update before this one was the same day (release 0.4.0).
 
 The hub session updates this file at each handoff and at each gate. Section 6 of `AGENTS.md` gives the rules.
 
@@ -12,13 +12,13 @@ Start with the [README](../README.md). The specification is [design/harness-disp
 
 ## Current state
 
-- **Release:** `0.4.0` on `main`, tag `v0.4.0` (2026-12-26). The tags `v0.3.1` and `v0.3.0` are the releases before it. Tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit are new.
-- **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The repository and the four installed copies are version 0.4.0 (`node scripts/install-skill.mjs --check` says `current` for each folder, 2026-12-26).
-- **Work in progress:** none. Stage P1 of the analysis is done (release 0.4.0). The stages P0, P2, P3, P4 and P5 are not approved.
+- **Release:** `0.4.1` on `main`, tag `v0.4.1` (2026-12-26). The tags `v0.4.0`, `v0.3.1` and `v0.3.0` are the releases before it. Tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit are new.
+- **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The repository is version 0.4.1. The four installed copies are version 0.4.0: the operator has not yet approved an install of 0.4.1.
+- **Work in progress:** none. The stages P0, P2, P3, P4 and P5 of the analysis are not approved.
 - **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. No part of that work is approved.
 - **Optimization plan:** [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) names the skills that lower the cost of the work, gives a model and effort policy, and proposes the stages O0 to O6. The operator approved its stages on 2026-12-26. Results: [analysis/2026-12-26-o-stage-results.md](analysis/2026-12-26-o-stage-results.md) (baseline, prompt audit, listing cost, model and effort table). The acceptance review is [dispatch/2026-12-26-acceptance.md](dispatch/2026-12-26-acceptance.md).
 - **Targets on 2026-12-06:** Claude Code 2.1.316 and Codex 0.167.0-alpha.4.1, the same versions as the proof. **Antigravity is 1.5.23, and the proof is for 1.5.13.** The read mapping of Antigravity is not proved for 1.5.23.
-- **Tests:** 255 tests, 246 pass, 0 fail, 9 skipped (the opt-in live tests of the legacy tool, and one POSIX-only test). The bundles are current. Checked on 2026-12-26. `npm run test:quiet` prints about 270 bytes for a passing run. Known race: `execute: a timeout stops the whole process tree` (`test/dispatch/exec.test.mjs`) fails when the machine is at 100 percent CPU and the test files run in parallel (3 of 4 full runs earlier on 2026-12-26, with graft hooks running). It passes alone. Use `node --test --test-concurrency=1` on a loaded machine.
+- **Tests:** TESTLINE
 
 ## Install record
 
@@ -42,7 +42,7 @@ History of the installs:
 - 2026-12-26: the operator approved the install of version 0.3.1 (the narrow allow rule). The same command replaced the copy in each of the four folders again.
 - 2026-12-26: the operator approved the install of version 0.4.0 (with the approval of stage P1). The same command replaced the copy in each of the four folders. `--check` said `different` before and `current` after, for each folder.
 
-The four installed copies are version 0.4.0 and are identical to the repository (checked with `install-skill.mjs --check` on 2026-12-26, and `hd --version` prints 0.4.0). The proofs in the table are from version 0.2.2. Version 0.3.0 adds `--max-cost` and `hd usage`; no harness has loaded the new copy in a live session yet. Version 0.2.3 changes one sentence of `SKILL.md` and the version number, and the script behaves the same. After the install, ZCode still lists the skill one time, and `hd list` runs from the shared folder.
+The four installed copies are version 0.4.0 and were identical to release 0.4.0 (checked with `install-skill.mjs --check` on 2026-12-26, and `hd --version` prints 0.4.0). The proofs in the table are from version 0.2.2. Version 0.3.0 adds `--max-cost` and `hd usage`; no harness has loaded the new copy in a live session yet. Version 0.2.3 changes one sentence of `SKILL.md` and the version number, and the script behaves the same. After the install, ZCode still lists the skill one time, and `hd list` runs from the shared folder.
 
 OpenCode reads the shared folder and the Claude Code folder. It thus finds the skill two times, writes one warning about the duplicate name, and uses one copy. The copies are identical.
 
@@ -84,12 +84,12 @@ The user document for these limits is [safety.md](safety.md).
 - Antigravity read runs: MCP and browser tools were not tested.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after approval.
-- Only Windows 11 was tested. Two POSIX defects are open: D6 and D7 in [handoffs/2026-11-20-h2-result.md](handoffs/2026-11-20-h2-result.md).
+- Live runs were made on Windows 11 only. The test suite passes on Linux too (Kali in WSL2, Node 22.23.0, 2026-12-26), with fake targets. macOS is not tested.
+- A helper process of a target can keep running in three cases: it starts while `taskkill` works, `hd` is killed on Windows, or it makes its own session on POSIX. See [safety.md](safety.md#when-hd-stops-before-the-target).
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service. The skill selects the newest `codex` program that it finds.
 - OpenCode finds the skill in two folders and writes one warning about the duplicate name.
 - The default installer run skips the shared folder when `~/.agents` does not exist. Name a harness with `--target` in that case.
 - The public repository was replaced on 2026-11-21 by a new one that holds only the clean history. A clone from before that day holds the old data and cannot merge with the new history. See [handoffs/2026-11-21-h7-public-repository-check.md](handoffs/2026-11-21-h7-public-repository-check.md).
-- A slow start of a target gives a false "not startable" in `hd list` and `hd doctor`. The version probe has a limit of 20 seconds, and one start of `agy --version` took 52 seconds (measured 2026-12-06, finding F3 of the analysis). `hd run` to Antigravity does not use the probe.
 - The live proofs are for the target versions of 2026-11-20. Nothing proves a mapping again after a vendor update (findings F1 and F2 of the analysis).
 - Review gaps: the hub reviewed the Codex read hardening (part 3), the user documents and the installer change of stage H6. No separate acceptance session read them.
 
@@ -102,15 +102,12 @@ None of this work is approved. The analysis of 2026-12-06 proposes an order for 
 | A new proof of the Antigravity read mapping on version 1.5.23 | The operator: it is a live run |
 | Allow rules for `node` in Antigravity and in the Claude Code CLI | The operator: it changes permission settings |
 | The Codex built-in web tool in read mode | A flag that removes it, and a live test |
-| POSIX defects D6 and D7 | A POSIX machine for the test run |
 | The dispatch targets ZCode, OpenCode and Cline | An adapter for each. Cline and ZCode have a headless command. OpenCode has only the desktop app on this machine. |
 | `stream-json` sessions for Antigravity (long prompts, warm sessions) | Not planned |
 | Decision G of the optimization plan: switch off the connectors that no stage uses, for this folder. The listings are over the 10 percent threshold (section 3 of the results report). | The operator: it changes app settings. Measure with `/context` before and after. |
 | Stage O5, part 3: new cheap dispatch targets (Cline, ZCode) | The proof method of stage P3 of the analysis, and the operator's approval of P5 |
 | The prompt audit findings A6, A8, A9 and A10 of the results report (repeated persona lines, a critic line with no test, ASD-STE100 for chat, one example model id). The operator chose on 2026-12-26: A7 removed, A9 kept, A6 and A8 left. | None. Decided. |
-| The test race in `exec.test.mjs` (see Tests) | A fix of the test or of the kill order, and a loaded machine to prove it |
-| Cap after a run that changed files; a stop at the cap with a partial answer drops that text (finding F5 of the first acceptance) | A later fix and a live test |
-| Findings F2 and F7 to F9 of the acceptance of 0.4.0 ([report](dispatch/2026-12-26-acceptance-p1.md)): `doctor` probes the targets one after the other; logs stay when the private folder cannot be made; `--check` ignores extra files in an installed copy; a few missing tests | A later fix |
+| A target process that starts while `taskkill` works can keep running (Windows) | A Windows job object needs native code or a helper program. No runtime dependency is allowed now. |
 | Stages P0 (decisions A to D of the analysis), P2 to P5 | The operator: approval of each stage and each decision |
 | The legacy Cline provider repair | Deferred. The defect list is in [analysis/2026-11-20-project-assessment.md](analysis/2026-11-20-project-assessment.md), section 4. The analysis of 2026-12-06 proposes to move the tool out of `main` (decision B). |
 
@@ -138,6 +135,7 @@ A live dispatch or live test, an installer run with `--apply`, a real `fix` run 
 | Optimization stages O0 to O6, 2026-12-26 | Four pieces by the dispatch plan, merged with `--no-ff`. P2: `--max-cost` and the use record, proved by a live Haiku 5.5 run (the cap stopped the run at 0.0059598 USD). P1: quiet tests, `ask` rules, line-ending hook. P3: baseline (99.62 USD over the project's sessions, the hub 71 percent), prompt audit, listing cost, model table. P4: acceptance by Opus 5.6 at `high`, "accept with changes"; the findings F1 to F11 are fixed or listed. Version 0.3.0, tag `v0.3.0`. | [dispatch/2026-12-26-optimization.plan.json](dispatch/2026-12-26-optimization.plan.json), [handoffs/2026-12-26-o-stages.md](handoffs/2026-12-26-o-stages.md) |
 | Decisions of the operator, 2026-12-26, release 0.3.1 | Applied: findings A1, A2, A4, A5 in `AGENTS.md`. The advice for Claude Code CLI is now a rule for the script path, tested with headless runs. Live proof: the cap stops write mode and a resumed run. Decision G (switch off unused connectors) is the operator's action in the app: `/mcp`, then measure with `/context`. | [CHANGELOG.md](../CHANGELOG.md) |
 | Release 0.4.0, 2026-12-26 | Stage P1 and `cache_write_tokens` by the dispatch plan (pieces Q1 source, Q2 skill and installer, Q3 acceptance by Opus 5.6 at `high`). Probe retry and the state `slow`, logs in a folder for each user with a cleanup, `usage.cache_write_tokens`, `install-skill.mjs --check`, a version test, honest depth-guard text, stale statements corrected. The acceptance found that the log cleanup used another folder than the writer (fixed, with a test). The operator also removed the UI/UX sentence of `AGENTS.md`. | [dispatch/2026-12-26-p1-f2.plan.json](dispatch/2026-12-26-p1-f2.plan.json), [handoffs/2026-12-26-p1-f2.md](handoffs/2026-12-26-p1-f2.md), [CHANGELOG.md](../CHANGELOG.md) |
+| Release 0.4.1, 2026-12-26 | The seven open items of 0.4.0 by the dispatch plan (S1 `doctor`, logs, `--check` and tests; S2 the process stop, POSIX signals and the race; S3 acceptance by `claude-fable-5-2` at `xhigh`). One live run proved the cost cap after file changes. D6 and D7 are corrected and proved on Linux. The race hid a product fault: `hd` could end before `taskkill`. | [dispatch/2026-12-26-open-items.plan.json](dispatch/2026-12-26-open-items.plan.json), [handoffs/2026-12-26-open-items.md](handoffs/2026-12-26-open-items.md), [CHANGELOG.md](../CHANGELOG.md) |
 
 ## Measured cost
 

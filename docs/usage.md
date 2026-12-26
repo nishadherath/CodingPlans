@@ -60,7 +60,8 @@ A flag can be given one time only. `--flag=value` is accepted.
 
 Your shell tool stops a command at its own limit. In Claude Code the default is 120 seconds and the maximum is 600. The default `--timeout` of `hd` is 600 seconds, so no shell limit is above it. Use one of these: raise the shell limit and use `--timeout 540` or less, or run `hd` in the background.
 Also use `--out <file>`, so that a long run leaves its result on disk. Note that `hd` writes that file at the end of the run.
-If the caller stops `hd` on Windows, the target stops too. On POSIX the target can keep running (defect D6 in `docs/safety.md`). In both cases the work is lost and the plan quota is used.
+If the caller stops `hd`, the target stops too, but the work is lost and the plan quota is used. On POSIX this is true for SIGTERM, SIGINT and SIGHUP. SIGKILL cannot be handled: the target then keeps running. On Windows a helper process of the target (for example a shell command) can keep running. The details are in [safety](safety.md#when-hd-stops-before-the-target).
+`hd doctor` probes the targets in parallel. With a slow first start it can need more than 120 seconds. Give it a shell limit of 180 seconds.
 
 ## The cost cap
 

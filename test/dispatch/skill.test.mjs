@@ -21,8 +21,10 @@ test("SKILL.md tells the caller about the shell time limit, --out and the depth 
 	assert.match(skill, /Your shell tool stops a command at its own limit/);
 	assert.match(skill, /--timeout 540/);
 	assert.match(skill, /--out <file>/);
-	// The acceptance review found that the target keeps running on POSIX, so the text must say both.
-	assert.match(skill, /stops too on Windows and can keep running on POSIX/);
+	// What survives a stop of `hd` (docs/safety.md): the text must not promise more.
+	assert.match(skill, /the target stops too, the work is lost/);
+	assert.match(skill, /after SIGKILL the target keeps running/);
+	assert.match(skill, /On Windows a helper process of the target can keep running/);
 	assert.match(skill, /stops an accidental dispatch loop/);
 	assert.match(skill, /Do not change it\./);
 	assert.doesNotMatch(skill, /cannot dispatch again/);

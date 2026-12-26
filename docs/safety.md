@@ -78,8 +78,8 @@ Live runs created a file on each target in write mode.
 | Result file | The path of `--out` | The result envelope, with the answer. | Do not pass `--out`. |
 | Temporary files of a run | `run-*` in the log folder | Files that an adapter needs. `hd` deletes them after the run, and also after a stop signal on POSIX. They stay when `hd` is killed. | Not applicable. |
 
-**The log folder.** `hd` makes it with mode 0700 on POSIX, and it closes a folder with a looser mode. If a file, a link or a folder of another user has the name, `hd` makes a new folder with a random name. On Windows the mode has no effect. The access rules of your temporary folder protect the logs.
-**The cleanup.** At each `run`, `hd` deletes files in this one folder only. It deletes a file only when it is a regular file, its name is exactly the name of an `hd` log (`<target>-<time>-<random>.log`), and its time is older than the limit. It does not follow a link. It does not touch a folder, another file, or anything outside the folder. A failure of the cleanup never fails the run.
+**The log folder.** `hd` makes it with mode 0700 on POSIX, and it closes a folder with a looser mode. If a file, a link or a folder of another user has the name, `hd` makes a new folder `<name>-XXXXXX`. If `hd` cannot make a safe folder, the target does not start. On Windows the mode has no effect. The access rules of your temporary folder protect the logs.
+**The cleanup.** At each `run`, `hd` cleans your log folder and the `<name>-XXXXXX` folders of your user. It deletes a file only when it is a regular file, its name is exactly the name of an `hd` log (`<target>-<time>-<random>.log`), and its time is older than the limit. It does not follow a link. It removes a `<name>-XXXXXX` folder only when the folder is empty and older than the limit. A failure of the cleanup never fails the run.
 
 `HARNESS_DISPATCH_USAGE_FILE` moves the use record. The details are in [usage](usage.md#the-use-record). The target program also keeps its own history.
 

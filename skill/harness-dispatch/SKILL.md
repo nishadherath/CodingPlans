@@ -100,7 +100,7 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
 ## Rules
 
 - Use `--access read` unless the operator approved a write for this task. Access `write` lets the target edit files in `--cwd`.
-- Run `doctor --to <id>` one time before the first dispatch to a target. `probe: "slow"` means a slow first start: run it again.
+- Run `doctor --to <id>` one time before the first dispatch to a target, with a shell limit of 180 seconds. `probe: "slow"` means a slow first start: run it again.
   If it says `authenticated: false`, tell the operator. Do not try to sign in for them.
 - The variable `HARNESS_DISPATCH_DEPTH` stops an accidental dispatch loop. You write the command, so you could change it. Do not change it.
 - A harness whose shell needs an allow rule cannot run `hd` in headless mode without it. Antigravity needs
@@ -114,5 +114,6 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
 - After a failure, do not send the same task more than one more time. Read `error` and `log_file` first.
 - A dispatch can take minutes. Your shell tool stops a command at its own limit (Claude Code: 120 seconds, at most 600).
   Raise that limit, use `--timeout 540` or less, or run `hd` in the background, and add `--out <file>`. If you stop `hd`,
-  the target stops too on Windows and can keep running on POSIX. The work is lost and the quota is used.
+  the target stops too, the work is lost and the quota is used. On POSIX use SIGTERM: after SIGKILL the target keeps running.
+  On Windows a helper process of the target can keep running.
 - Tell the operator which target and model did the work, and the usage.
