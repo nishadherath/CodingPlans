@@ -202,3 +202,68 @@ test("bad arguments give exit code 2", () => {
 	assert.equal(install(["--home"]).status, 2);
 	assert.ok(parseArgs(["--target", "claude", "--target", "codex"]).options.targets.length === 2, "--target can be repeated");
 });
+
+// ------------------------------------------------------------------ --check
+// --check compares the installed SKILL.md and scripts/hd.mjs with the
+// repository, byte for byte. It never writes.
+
+test("--check: current, different, missing and foreign folders, with exit codes", () => {
+	const home = tempHome();
+	try {
+		// claude: made by the installer, then changed by hand.
+		assert.equal(install(["--apply", "--target", "claude", "--target", "codex", "--home", home]).status, 0);
+		writeFileSync(join(home, ".claude", "skills", "harness-dispatch", "SKILL.md"), "edited\n");
+		// agents: a folder without the marker.
+		mkdirSync(join(home, ".agents", "skills", "harness-dispatch"), { recursive: true });
+		const before = listing(home);
+
+		const result = install(["--check", "--home", home]);
+		const lineOf = (id) => result.stdout.split("\n").find((line) => line.startsWith(id)) ?? "";
+		assert.match(lineOf("claude"), /different/);
+		assert.match(lineOf("codex"), /current/);
+		assert.match(lineOf("antigravity"), /missing/);
+		assert.match(lineOf("agents"), /not installed by the installer/);
+		assert.equal(result.status, 1, "a different copy gives exit code 1");
+		assert.deepEqual(listing(home), before, "--check writes nothing");
+
+		// Without the edited copy, nothing is different: exit code 0.
+		const ok = install(["--check", "--target", "codex", "--target", "zcode", "--home", home]);
+		assert.equal(ok.status, 0);
+		assert.match(ok.stdout, /codex\s+current/);
+		assert.match(ok.stdout, /agents\s+not installed by the installer/);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("--check: a missing installed script counts as different", () => {
+	const home = tempHome();
+	try {
+		install(["--apply", "--target", "codex", "--home", home]);
+		rmSync(join(home, ".codex", "skills", "harness-dispatch", "scripts", "hd.mjs"));
+		const result = install(["--check", "--target", "codex", "--home", home]);
+		assert.match(result.stdout, /different/);
+		assert.equal(result.status, 1);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("--check with --apply or --uninstall is a usage error; --check on an empty home is exit 0", () => {
+	const home = tempHome();
+	try {
+		for (const extra of ["--apply", "--uninstall"]) {
+			const result = install(["--check", extra, "--home", home]);
+			assert.equal(result.status, 2, extra);
+			assert.match(result.stderr, /--check/);
+		}
+		assert.equal(parseArgs(["--check", "--apply"]).error !== undefined, true);
+		assert.equal(install(["--check", "--target", "nope", "--home", home]).status, 2);
+		const empty = install(["--check", "--home", home]);
+		assert.equal(empty.status, 0);
+		assert.equal((empty.stdout.match(/missing/g) ?? []).length, 4);
+		assert.deepEqual(listing(home), [], "no folder was made");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
