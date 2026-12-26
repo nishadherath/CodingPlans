@@ -14,7 +14,7 @@ Back to the [README](README.md).
 - Fixed: `structured` is `null` when the request has no `--schema`. Antigravity repeats the value of an earlier turn after a resume.
 - Logs (finding F8): a user name with a character other than A-Z, a-z, 0-9 and dot, or with more than 64 characters, gets a log folder that ends with a hash of the name. So two users never share a folder name. For such a user, the folder with the earlier name stays, and `hd` does not clean it. Delete it by hand.
 - The installer names the install command for each folder that it skips because the harness folder does not exist.
-- Tests: the 45 second limit of the stop, one slow way beside the other, and a policy that forbids `Add-Type` (finding F7). A GitHub Actions workflow runs the unit tests on Linux, macOS and Windows.
+- Tests: the 45 second limit of the stop, one slow way beside the other, and a policy that forbids `Add-Type` (finding F7). A GitHub Actions workflow runs the unit tests on Linux, macOS and Windows. The suite passes on macOS (Apple silicon and Intel) for the first time, with fake targets.
 - The limits that stay are in `docs/safety.md`, each with its status and its reason.
 
 ## 0.4.1 (2026-12-26)
