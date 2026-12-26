@@ -37,6 +37,11 @@ node scripts/install-skill.mjs
 ```
 
 Each line says `would copy`, `would replace` or `skip`, with the reason. A folder whose harness home folder does not exist is skipped, unless you name it with `--target`.
+The line of such a skip ends with the command that installs there. The command holds `--home` when your run had it. For example:
+
+```text
+skip        agents  harness folder not found  (read by ZCode, OpenCode, Cline, DeepSeek Harness). To install there: node scripts/install-skill.mjs --target agents --apply
+```
 
 Step 2: when the plan is right, apply it.
 

@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { ALIASES, MARKER, TARGETS, parseArgs, plan } from "../../scripts/install-skill.mjs";
+import { ALIASES, MARKER, TARGETS, installCommand, parseArgs, plan } from "../../scripts/install-skill.mjs";
 import { repoRoot } from "./helpers.mjs";
 
 const script = join(repoRoot, "scripts", "install-skill.mjs");
@@ -177,6 +177,44 @@ test("without --target, only harnesses whose home folder exists are used", () =>
 		assert.equal(byId.codex, "skip");
 		assert.equal(byId.agents, "skip");
 		assert.deepEqual(Object.keys(byId), ["claude", "codex", "antigravity", "agents"]);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("a skipped folder names the command that installs there, and the command works", () => {
+	const home = tempHome();
+	try {
+		mkdirSync(join(home, ".claude"));
+		for (const extra of [[], ["--apply"]]) {
+			const result = install(["--home", home, ...extra]);
+			assert.equal(result.status, 0, result.stderr);
+			for (const id of ["codex", "antigravity", "agents"]) {
+				const line = result.stdout.split("\n").find((l) => l.includes("skip") && l.includes(` ${id} `)) ?? "";
+				// `--home` is part of the command: without it the command would write to the real home folder.
+				assert.ok(line.endsWith(`To install there: node scripts/install-skill.mjs --target ${id} --apply --home "${home}"`), `${id}: ${line}`);
+			}
+		}
+		assert.equal(existsSync(join(home, ".agents")), false, "the skip stays a skip");
+
+		// The flags of the printed command do what the line says.
+		const line = install(["--home", home]).stdout.split("\n").find((l) => l.includes(" agents ")) ?? "";
+		const flags = line.split("install-skill.mjs ")[1].split(" --home ")[0].split(" ");
+		assert.equal(install([...flags, "--home", home]).status, 0);
+		assert.equal(existsSync(join(home, ".agents", "skills", "harness-dispatch", "SKILL.md")), true);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("the install command repeats --home only when the run had it; --uninstall names no command", () => {
+	// The text is tested as a function: a test never runs the installer without --home.
+	assert.equal(installCommand("agents", undefined), "node scripts/install-skill.mjs --target agents --apply");
+	const home = tempHome();
+	try {
+		assert.equal(installCommand("codex", home), `node scripts/install-skill.mjs --target codex --apply --home "${home}"`);
+		assert.doesNotMatch(install(["--home", home, "--uninstall"]).stdout, /To install there/);
+		assert.deepEqual(listing(home), []);
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
