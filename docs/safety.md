@@ -49,9 +49,25 @@ Live runs created a file on each target in write mode.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after your approval. The target then has the access that `--access` gives. The Codex sandbox does not limit it.
 - Codex read runs fail closed. `hd` lists the MCP servers first, with no model call. If the list fails, the run does not start.
-- Only Windows 11 was tested. On POSIX two defects are open. The first: when the caller stops `hd`, the target can keep running (D6). The second (D7: corrected in the code by the per-user log folder, and not tested on POSIX): the log folder was shared between users. The details are in `docs/handoffs/2026-11-20-h2-result.md`.
+- The live runs were made on Windows 11 only. On Linux, the tests ran with fake targets on 2026-12-26 (Kali Linux in WSL2, Node 22.23.0). No live run was made there. macOS was not tested.
+- Two POSIX defects are corrected and proved on that Linux system. D6: when a signal stops `hd`, the target stops too (see the next section). D7: `hd` refuses a log folder of another user. A folder of a real second user id was refused, and the new folder had mode 0700.
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service for the models that were tried. `hd` selects the newest `codex` program that it finds, including the one inside Codex Desktop.
 - The log file holds the raw output of the target and can hold private code. It is in a folder for your user in the temporary folder. `hd` deletes logs that are older than 7 days (see below). On Windows the mode of the folder has no effect: only the access rules of your temporary folder protect it.
+
+## When `hd` stops before the target
+
+**A timeout.** `hd` stops the target and its helper processes, and then it gives the result.
+
+- On Windows, `hd` uses `taskkill` and waits for it, for at most 30 seconds. It needs about 1 second on an idle machine and much longer at full CPU load. If it needs more than 30 seconds, a helper can keep running.
+- `taskkill` makes its process list first and kills some seconds later. A helper that starts in between can keep running. A test on 2026-12-26 proved it with a target that started a process every 15 ms.
+- On POSIX, `hd` sends SIGKILL to the process group of the target.
+
+**The caller stops `hd` on POSIX.** On SIGTERM, SIGINT and SIGHUP, `hd` sends SIGKILL to each running target and its helpers at once. Then it writes the log and the use record, and it deletes the temporary files of the run. After at most 2 seconds it ends with the same signal. A shell shows 128 + the signal number.
+
+- SIGKILL cannot be handled. If the caller sends SIGKILL to `hd`, the target keeps running, uses quota and can write files. The temporary files of the run stay. Send SIGTERM first.
+- A helper that makes its own session (`setsid`) is not in the process group. It keeps running after a timeout and after a signal.
+
+**The caller stops `hd` on Windows.** The target program stops with `hd`. A helper that a native target program started (for example a shell command) can keep running. The test of 2026-12-26 used `cmd.exe` as the target: its child process stayed. With a Node program as the target, the child process stopped too. To stop everything, stop the process tree of `hd` (`taskkill /T /F /PID <pid>`), or let `--timeout` end the run.
 
 ## What `hd` writes to disk
 
@@ -60,7 +76,7 @@ Live runs created a file on each target in write mode.
 | Log file, one for each run | `harness-dispatch-<user id or name>/` in the temporary folder | The raw output of the target. **It can hold private code.** | No switch for the file. `HARNESS_DISPATCH_LOG_DAYS` sets the age at which `hd` deletes it (default 7 days, `0` keeps all). |
 | Use record, one line for each run that started a program | `~/.harness-dispatch/usage.jsonl` | Time, target, model, effort, access, result, error code, exit code, duration, tokens, cost. No prompt, no answer, no path, no session id, no e-mail address. `model` is limited to a short id. | Set `HARNESS_DISPATCH_USAGE=off`. Delete the file to erase it. |
 | Result file | The path of `--out` | The result envelope, with the answer. | Do not pass `--out`. |
-| Temporary files of a run | `run-*` in the log folder | Files that an adapter needs. `hd` deletes them after the run. | Not applicable. |
+| Temporary files of a run | `run-*` in the log folder | Files that an adapter needs. `hd` deletes them after the run, and also after a stop signal on POSIX. They stay when `hd` is killed. | Not applicable. |
 
 **The log folder.** `hd` makes it with mode 0700 on POSIX, and it closes a folder with a looser mode. If a file, a link or a folder of another user has the name, `hd` makes a new folder with a random name. On Windows the mode has no effect. The access rules of your temporary folder protect the logs.
 **The cleanup.** At each `run`, `hd` deletes files in this one folder only. It deletes a file only when it is a regular file, its name is exactly the name of an `hd` log (`<target>-<time>-<random>.log`), and its time is older than the limit. It does not follow a link. It does not touch a folder, another file, or anything outside the folder. A failure of the cleanup never fails the run.
