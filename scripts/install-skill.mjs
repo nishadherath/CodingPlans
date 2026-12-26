@@ -8,6 +8,7 @@
 //     The marker file `.harness-dispatch-install.json` proves who made it.
 //   - Without --target, only harnesses whose home folder exists are used.
 //   - --home <dir> replaces the home folder. The tests use it.
+//   - --check only reads. It compares the installed files with the repository.
 //
 // Rule for agent sessions: do not run this script with --apply on the real
 // home folder. The operator does that after acceptance.
@@ -52,6 +53,7 @@ const HELP = `Install the harness-dispatch skill.
 
 Usage:
   node scripts/install-skill.mjs [--target <id>]... [--home <dir>] [--apply] [--uninstall]
+  node scripts/install-skill.mjs --check [--target <id>]... [--home <dir>]
 
   --target <id>   One of: ${KNOWN_IDS.join(", ")}. Can be repeated.
                   The ids zcode, opencode, cline and deepseek select the shared
@@ -60,17 +62,23 @@ Usage:
   --home <dir>    Use this home folder. Default: your home folder.
   --apply         Make the changes. Without it, the script only prints them.
   --uninstall     Remove folders that this installer made.
+  --check         Compare the installed SKILL.md and scripts/hd.mjs with the
+                  repository. Print one line for each folder: current, different,
+                  missing or not installed by the installer. Write nothing.
+                  Exit code 0: no installed copy is different. 1: one is
+                  different. 2: usage error. Do not use it with --apply or --uninstall.
 `;
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Parse argv. Returns { options } or { error }. */
 export function parseArgs(argv) {
-	const options = { targets: [], home: undefined, apply: false, uninstall: false, help: false };
+	const options = { targets: [], home: undefined, apply: false, uninstall: false, check: false, help: false };
 	for (let i = 0; i < argv.length; i++) {
 		const token = argv[i];
 		if (token === "--apply") options.apply = true;
 		else if (token === "--uninstall") options.uninstall = true;
+		else if (token === "--check") options.check = true;
 		else if (token === "--help" || token === "-h") options.help = true;
 		else if (token === "--target" || token === "--home") {
 			const value = argv[++i];
@@ -79,6 +87,9 @@ export function parseArgs(argv) {
 			else if (KNOWN_IDS.includes(value)) options.targets.push(value);
 			else return { error: `Unknown target "${value}". Known targets: ${KNOWN_IDS.join(", ")}.` };
 		} else return { error: `Unknown argument "${token}".` };
+	}
+	if (options.check && (options.apply || options.uninstall)) {
+		return { error: "The flag --check only reads. Do not use it with --apply or --uninstall." };
 	}
 	return { options };
 }
@@ -122,6 +133,37 @@ export function plan({ home, targets, uninstall }) {
 	});
 }
 
+/** The files that --check compares, relative to the skill folder. */
+const CHECKED_FILES = ["SKILL.md", join("scripts", "hd.mjs")];
+
+/**
+ * Compare each installed copy with the repository copy. Reads only.
+ *
+ * `plan` is not used here: it skips a harness whose home folder is absent, and
+ * --check must say `missing` for each folder it was asked about.
+ *
+ * @returns {Array<{ id: string, dest: string, status: "current"|"different"|"missing"|"foreign" }>}
+ */
+export function check({ home, targets, source }) {
+	const wanted = new Set(targets.map((id) => ALIASES[id] ?? id));
+	const selected = wanted.size > 0 ? TARGETS.filter((t) => wanted.has(t.id)) : TARGETS;
+	return selected.map((target) => {
+		const dest = join(home, ...target.skills, SKILL_NAME);
+		const row = (status) => ({ id: target.id, dest, status });
+		if (!existsSync(dest)) return row("missing");
+		// Without the marker this installer did not make the folder: report it, never judge it.
+		if (!existsSync(join(dest, MARKER))) return row("foreign");
+		const same = CHECKED_FILES.every((file) => {
+			try {
+				return readFileSync(join(source, file)).equals(readFileSync(join(dest, file)));
+			} catch {
+				return false; // A missing installed file counts as different.
+			}
+		});
+		return row(same ? "current" : "different");
+	});
+}
+
 /** Do the planned actions. Returns the list of results, with `error` on failure. */
 export function apply(steps, source) {
 	return steps.map((step) => {
@@ -143,7 +185,7 @@ export function apply(steps, source) {
 	});
 }
 
-/** Run the installer. Returns the exit code: 0 done, 1 a step failed or was refused, 2 bad usage. */
+/** Run the installer. Returns the exit code: 0 done, 1 a step failed or was refused (--check: a copy is different), 2 bad usage. */
 export function main(argv, io = {}) {
 	const out = io.stdout ?? ((text) => process.stdout.write(text));
 	const err = io.stderr ?? ((text) => process.stderr.write(text));
@@ -159,6 +201,12 @@ export function main(argv, io = {}) {
 	}
 
 	const source = join(repoRoot, "skill", SKILL_NAME);
+	if (options.check) {
+		const label = { current: "current", different: "different", missing: "missing", foreign: "not installed by the installer" };
+		const rows = check({ home: resolve(options.home ?? homedir()), targets: options.targets, source });
+		for (const row of rows) out(`${row.id.padEnd(12)} ${label[row.status].padEnd(30)} ${row.dest}\n`);
+		return rows.some((row) => row.status === "different") ? 1 : 0;
+	}
 	if (!options.uninstall && !(existsSync(join(source, "SKILL.md")) && existsSync(join(source, "scripts", "hd.mjs")))) {
 		err("install-skill: the skill folder is incomplete. Run `npm run build:dist` first.\n");
 		return 1;

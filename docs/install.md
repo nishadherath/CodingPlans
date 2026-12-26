@@ -28,6 +28,7 @@ The installer copies `skill/harness-dispatch/` into the skill folder of each har
 | `--target <id>` | Install in the folder of one harness. Repeat the flag for more than one. Default: each folder whose harness home folder exists. The ids `zcode`, `opencode`, `cline` and `deepseek` select the shared folder. |
 | `--home <dir>` | Use this folder as the home folder. Default: your home folder. |
 | `--uninstall` | Remove folders that the installer made. |
+| `--check` | Compare the installed copies with the repository. Write nothing. Do not use it with `--apply` or `--uninstall`. |
 
 Step 1: run the dry run.
 
@@ -54,6 +55,14 @@ node scripts/install-skill.mjs --uninstall --apply
 ```
 
 Without `--apply`, `--uninstall` is a dry run too.
+
+To find out whether an installed copy is older than the repository, run the check:
+
+```powershell
+node scripts/install-skill.mjs --check
+```
+
+The check compares `SKILL.md` and `scripts/hd.mjs` byte for byte. It prints one line for each folder: `current`, `different`, `missing` or `not installed by the installer` (the folder has no marker). The exit code is 0 when no installed copy is different, 1 when one is different, and 2 for a usage error. `--check` accepts `--target` and `--home`. To update a `different` copy, run the installer with `--apply`.
 
 ## The folder of each harness
 
@@ -126,7 +135,7 @@ The installer will not replace a folder that you copied by hand, because it has 
    node "$env:USERPROFILE/.claude/skills/harness-dispatch/scripts/hd.mjs" doctor
    ```
 
-2. Run the dry run again. An installed folder shows `would replace`.
+2. Run `node scripts/install-skill.mjs --check`. An installed folder that matches the repository shows `current`.
 3. In the harness, ask the agent to dispatch a short task. The agent must find `harness-dispatch/scripts/hd.mjs`.
 
 See [troubleshooting](troubleshooting.md) if a step fails.

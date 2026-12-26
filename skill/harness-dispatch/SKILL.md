@@ -19,11 +19,7 @@ node "<folder of this file>/scripts/hd.mjs" <command> [options]
 If you do not know the folder of this file, find `harness-dispatch/scripts/hd.mjs` in one of these folders:
 `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/config/skills`, `~/.agents/skills` (shared: ZCode, OpenCode, Cline and DeepSeek Harness read it).
 
-Use it when:
-- the operator asks you to dispatch, delegate or hand over a task;
-- you need a second opinion from a model of a different vendor;
-- a cheaper model that this harness does not offer can do the work.
-
+Use it when the operator asks you to dispatch or delegate, you need a second opinion from another vendor's model, or a cheaper model that this harness does not offer can do the work.
 Do not use it when a sub-agent of your own harness can do the work, or when the task needs a person to answer questions.
 
 ## Commands
@@ -106,7 +102,7 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
 - Use `--access read` unless the operator approved a write for this task. Access `write` lets the target edit files in `--cwd`.
 - Run `doctor --to <id>` one time before the first dispatch to a target.
   If it says `authenticated: false`, tell the operator. Do not try to sign in for them.
-- A dispatched agent cannot dispatch again. The variable `HARNESS_DISPATCH_DEPTH` stops loops. Do not change it.
+- The variable `HARNESS_DISPATCH_DEPTH` stops an accidental dispatch loop. You write the command, so you could change it. Do not change it.
 - A harness whose shell needs an allow rule cannot run `hd` in headless mode without it. Antigravity needs
   `command(node)` under `permissions.allow` in its settings. Without it the call is denied.
   Claude Code CLI needs an allow rule for the script path only (docs/install.md), not for all of `node`.
@@ -116,5 +112,7 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
   If the session cannot request approval, report the restriction and show the exact command for the operator to run.
 - Check the result yourself. A dispatched answer is a report, not a proof. Run the test that the brief names.
 - After a failure, do not send the same task more than one more time. Read `error` and `log_file` first.
-- A dispatch can take minutes. Set `--timeout` for the task.
+- A dispatch can take minutes. Set `--timeout` for the task, and set the time limit of your own shell tool above it
+  (the default is 600 seconds; the shell tool of Claude Code defaults to 120 and allows at most 600). Add `--out <file>`
+  so a long run leaves its result on disk. If you stop `hd`, the target stops too: the work is lost and the quota is used.
 - Tell the operator which target and model did the work, and the usage.
