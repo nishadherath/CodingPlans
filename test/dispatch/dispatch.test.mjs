@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
 import { dispatch, doctor, listModels, listTargets } from "../../src/dispatch/index.mjs";
 import { fixture, makeRequest, makeResult } from "./helpers.mjs";
@@ -290,7 +290,7 @@ test("codex: the -o temp file is read, then deleted", async () => {
 		const run = exec.calls.find((call) => call.args[0] === "exec");
 		const out = run.args[run.args.indexOf("-o") + 1];
 		assert.equal(existsSync(out), false, "temp file deleted");
-		const leftovers = readdirSync(join(box.tmpRoot, "harness-dispatch")).filter((name) => name.startsWith("run-"));
+		const leftovers = readdirSync(dirname(envelope.log_file)).filter((name) => name.startsWith("run-"));
 		assert.deepEqual(leftovers, [], "temp folder deleted");
 		assert.equal(existsSync(envelope.log_file), true, "log kept");
 	} finally {

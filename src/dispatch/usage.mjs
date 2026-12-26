@@ -13,7 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { SCHEMA } from "./envelope.mjs";
 import { parseJsonLines, redact } from "./parse.mjs";
 
-const TOKEN_FIELDS = ["input_tokens", "output_tokens", "cache_read_tokens", "reasoning_tokens", "total_tokens"];
+const TOKEN_FIELDS = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "total_tokens"];
 
 /**
  * The path of the record file, or null when there is none.

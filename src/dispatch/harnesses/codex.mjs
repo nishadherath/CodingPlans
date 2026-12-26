@@ -146,6 +146,8 @@ const adapter = {
 				input_tokens: pickNumber(usage.input_tokens),
 				output_tokens: pickNumber(usage.output_tokens),
 				cache_read_tokens: pickNumber(usage.cached_input_tokens, usage.cache_read_input_tokens, usage.cache_read_tokens),
+				// Newer Codex versions print `cache_write_input_tokens`. An older one does not: null.
+				cache_write_tokens: pickNumber(usage.cache_write_input_tokens),
 				reasoning_tokens: pickNumber(usage.reasoning_output_tokens, usage.reasoning_tokens),
 				total_tokens: pickNumber(usage.total_tokens),
 			},

@@ -56,6 +56,7 @@ export function normalizeUsage(usage = {}) {
 		input_tokens: number(usage.input_tokens),
 		output_tokens: number(usage.output_tokens),
 		cache_read_tokens: number(usage.cache_read_tokens),
+		cache_write_tokens: number(usage.cache_write_tokens),
 		reasoning_tokens: number(usage.reasoning_tokens),
 		total_tokens: number(usage.total_tokens),
 	};
