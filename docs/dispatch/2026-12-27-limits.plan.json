@@ -196,7 +196,7 @@
       ],
       "approval": "The operator approved up to 16 short live dispatches on 2026-12-27, on the cheapest model of each target, in an empty temporary folder",
       "reason": null,
-      "state": "running",
+      "state": "done",
       "restarts": 0
     },
     {

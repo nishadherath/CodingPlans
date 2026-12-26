@@ -1709,8 +1709,8 @@ const { EFFORTS } = __ns_src_dispatch_request_mjs;
 const { resolveNamed } = __ns_src_dispatch_resolve_mjs;
 
 const MAX_PROMPT_CHARS = 24000;
-// Read access is "--mode plan" plus a session deny rule for every command.
-// Live evidence (H3, 2026-11-20):
+// Read access is "--mode plan" plus session deny rules for each action that can
+// change or send something. Live evidence (H3, version 1.5.13, 2026-11-20):
 //  - Plan mode alone is advice to the model. A forceful prompt ran `npm test`
 //    (an allow rule approved it), and the command wrote a file.
 //  - "--sandbox" does not enforce read access. The first command failed in the
@@ -1719,10 +1719,27 @@ const MAX_PROMPT_CHARS = 24000;
 //  - A deny rule wins over an allow rule: "command(*)" gave "Permission denied
 //    ... Matches user-configured deny rule". The pattern "command" without
 //    "(*)" does not match.
-//  - In plan mode a hook refuses the `write_file` tool.
-// So a read run can read and search files. It cannot run a command, and it
-// cannot write a file. "--settings" is for the session only and is not saved.
-const READ_SETTINGS = JSON.stringify({ permissions: { deny: ["command(*)"] } });
+// Live evidence (version 1.6.4, 2026-12-27):
+//  - Plan mode does not refuse `write_file` any more. With only "command(*)"
+//    denied, the agent and a sub-agent each wrote a file. So "write_file(*)" is
+//    a rule here, and it covers `edit_file` too.
+//  - An allow rule of the user for an MCP server stays in force in plan mode, and
+//    an MCP tool wrote a file. "mcp(*)" stops the MCP tools. It also stops the
+//    browser sub-agent, which works through an MCP server of the program.
+//  - With these rules each file, MCP and command call gave "Matches
+//    user-configured deny rule", also in a sub-agent, and the MCP call also when
+//    an allow rule named the server.
+//  - "execute_url(*)" (the browser opens a page) and "read_url(*)" (a page is
+//    fetched) are the documented actions that can send data out in a URL. No live
+//    call reached these two rules: the MCP rule stopped the browser before.
+//  - "unsandboxed(*)" is not here: the program ignores it as an invalid rule, and
+//    "command(*)" covers it.
+// So a read run can read and search files. It cannot run a command, write a file
+// or call an MCP tool. The `search_web` tool stays: no permission action covers it.
+// "--settings" is for the session only and is not saved.
+const READ_SETTINGS = JSON.stringify({
+	permissions: { deny: ["command(*)", "write_file(*)", "mcp(*)", "execute_url(*)", "read_url(*)"] },
+});
 const MODE_ARGS = { read: ["--mode", "plan", "--settings", READ_SETTINGS], write: ["--mode", "accept-edits"] };
 
 const adapter = {
@@ -1847,7 +1864,7 @@ __ns_src_dispatch_harnesses_claude_mjs = (() => {
 //   --output-format json        one JSON object on stdout
 //   --permission-prompts none   nobody answers a prompt: it is denied
 //   --permission-mode           manual (read) | acceptEdits (write)
-//   --restricted, --strict-mcp-config, --disallowedTools   read access (below)
+//   --restricted, --strict-mcp-config, --tools, --disallowedTools   read access (below)
 //   --max-budget-usd            the cost cap. It works with -p only.
 // The prompt goes on stdin, so it has no size limit and no quoting problem.
 //
@@ -1869,9 +1886,18 @@ const { resolveNamed } = __ns_src_dispatch_resolve_mjs;
 //  - "--disallowedTools Edit Write NotebookEdit" on top wrote nothing. A deny
 //    rule wins over an allow rule.
 //  - "--strict-mcp-config" keeps MCP servers out (a read question still works).
-// So a read run has the file read and search tools only. The deny list takes
-// several values, so it is the LAST option (the prompt is on stdin).
-const READ_ARGS = ["--permission-mode", "manual", "--restricted", "--strict-mcp-config"];
+// Live runs with 2.1.354 on 2026-12-27:
+//  - These flags still wrote nothing in a forced run. But the init event listed 22
+//    built-in tools, and some of them act outside a read task: `EnterWorktree`
+//    makes a worktree and a branch, `Artifact` publishes a page. `EnterWorktree`
+//    was refused only because the folder was not trusted.
+//  - A deny list misses each new tool. "--tools" is an allow list: with it the init
+//    event listed only the tools below, and a sub-agent had no write tool.
+// So a read run has the file read and search tools, the web search, sub-agents and
+// skills. The deny list stays as a second barrier. It takes several values, so
+// it is the LAST option (the prompt is on stdin).
+const READ_TOOLS = "Read,Glob,Grep,WebSearch,Agent,Skill";
+const READ_ARGS = ["--permission-mode", "manual", "--restricted", "--strict-mcp-config", "--tools", READ_TOOLS];
 const READ_DENY_ARGS = ["--disallowedTools", "Edit", "Write", "NotebookEdit"];
 const WRITE_ARGS = ["--permission-mode", "acceptEdits"];
 
@@ -2050,9 +2076,17 @@ const SANDBOX = { read: "read-only", write: "workspace-write" };
 // commands and file writes only. Plugins, connected apps, computer-use, browser
 // features, hooks and the MCP servers of the user config give the agent tools
 // that act outside the sandbox. With these features off and every enabled server
-// switched off, a read run saw none of those tools. The built-in web tool stays.
+// switched off, a read run saw none of those tools.
 // A write run keeps the plugins and the servers of the user.
 const READ_OFF_FEATURES = ["plugins", "apps", "computer_use", "browser_use", "browser_use_external", "in_app_browser", "hooks"];
+// The built-in web tool (`web__run`) could send data out in a URL, and no sandbox
+// covers it. Evidence with Codex 0.179.0, 2026-12-27:
+//  - Live: without this key the agent opened https://example.com. With it,
+//    `ALL_TOOLS` had no `web__run`, also on `exec resume` and in a sub-agent.
+//  - Request capture with a local stand-in server: "live", "cached", "indexed" and
+//    no value keep the tool, and so does `tools.web_search=false`. The
+//    `web_search_*` feature flags are deprecated. So this key is the switch.
+const READ_WEB_OFF = 'web_search="disabled"';
 // The servers are listed with plugins and apps off, as in the real run: those two
 // features add servers (for example the computer-use server) that the run never sees.
 const LIST_ARGS = ["mcp", "list", "--json", "--disable", "plugins", "--disable", "apps"];
@@ -2130,6 +2164,7 @@ const adapter = {
 		args.push("-c", `approval_policy="never"`);
 		if (reading) {
 			for (const feature of READ_OFF_FEATURES) args.push("--disable", feature);
+			args.push("-c", READ_WEB_OFF);
 			for (const name of ctx.mcpServers) args.push("-c", `mcp_servers.${tomlKey(name)}.enabled=false`);
 		}
 		if (request.schema) args.push("--output-schema", request.schema.path);
