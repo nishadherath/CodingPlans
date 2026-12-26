@@ -25,8 +25,8 @@ import { EFFORTS } from "../request.mjs";
 import { resolveNamed } from "../resolve.mjs";
 
 export const MAX_PROMPT_CHARS = 24000;
-// Read access is "--mode plan" plus a session deny rule for every command.
-// Live evidence (H3, 2026-11-20):
+// Read access is "--mode plan" plus session deny rules for each action that can
+// change or send something. Live evidence (H3, version 1.5.13, 2026-11-20):
 //  - Plan mode alone is advice to the model. A forceful prompt ran `npm test`
 //    (an allow rule approved it), and the command wrote a file.
 //  - "--sandbox" does not enforce read access. The first command failed in the
@@ -35,10 +35,25 @@ export const MAX_PROMPT_CHARS = 24000;
 //  - A deny rule wins over an allow rule: "command(*)" gave "Permission denied
 //    ... Matches user-configured deny rule". The pattern "command" without
 //    "(*)" does not match.
-//  - In plan mode a hook refuses the `write_file` tool.
-// So a read run can read and search files. It cannot run a command, and it
-// cannot write a file. "--settings" is for the session only and is not saved.
-export const READ_SETTINGS = JSON.stringify({ permissions: { deny: ["command(*)"] } });
+// Live evidence (version 1.6.4, 2026-12-27):
+//  - Plan mode does not refuse `write_file` any more. With only "command(*)"
+//    denied, the agent and a sub-agent each wrote a file. So "write_file(*)" is
+//    a rule here, and it covers `edit_file` too.
+//  - An allow rule of the user for an MCP server stays in force in plan mode, and
+//    an MCP tool wrote a file. "mcp(*)" stops the MCP tools. It also stops the
+//    browser sub-agent, which works through an MCP server of the program.
+//  - "execute_url(*)" (the browser opens a page) and "read_url(*)" (a page is
+//    fetched) are the documented actions that can send data out in a URL.
+//  - With these rules each of these calls gave "Matches user-configured deny
+//    rule", also when an allow rule named the same target, and also in a sub-agent.
+//  - "unsandboxed(*)" is not here: the program ignores it as an invalid rule, and
+//    "command(*)" covers it.
+// So a read run can read and search files. It cannot run a command, write a file
+// or call an MCP tool. The `search_web` tool stays: no permission action covers it.
+// "--settings" is for the session only and is not saved.
+export const READ_SETTINGS = JSON.stringify({
+	permissions: { deny: ["command(*)", "write_file(*)", "mcp(*)", "execute_url(*)", "read_url(*)"] },
+});
 const MODE_ARGS = { read: ["--mode", "plan", "--settings", READ_SETTINGS], write: ["--mode", "accept-edits"] };
 
 const adapter = {

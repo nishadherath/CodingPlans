@@ -96,7 +96,11 @@ test("claude authCheck reads only loggedIn", () => {
 
 const CODEX_NEW = ["exec", "--json", "--skip-git-repo-check", "-o", "TMP/last-message.txt"];
 // Read runs only (H3 part 3): features that carry tools outside the sandbox are off.
-const HARDEN = ["plugins", "apps", "computer_use", "browser_use", "browser_use_external", "in_app_browser", "hooks"].flatMap((feature) => ["--disable", feature]);
+const HARDEN = [
+	...["plugins", "apps", "computer_use", "browser_use", "browser_use_external", "in_app_browser", "hooks"].flatMap((feature) => ["--disable", feature]),
+	"-c",
+	'web_search="disabled"',
+];
 
 const codexTable = [
 	[
@@ -200,12 +204,14 @@ test("codex authCheck", () => {
 // ----------------------------------------------------------- antigravity
 
 const AGY_TAIL = ["--output-format", "json", "--print-timeout", "600s"];
-const AGY_READ = ["--mode", "plan", "--settings", '{"permissions":{"deny":["command(*)"]}}'];
+const AGY_READ = ["--mode", "plan", "--settings", '{"permissions":{"deny":["command(*)","write_file(*)","mcp(*)","execute_url(*)","read_url(*)"]}}'];
 
 const agyTable = [
 	// Live evidence (H3, run c1): "--mode plan" alone ran a command that an allow
 	// rule approved. "--sandbox" did not help (H3b): the agent ran the command again unsandboxed.
 	// A deny rule wins over an allow rule, so read access denies every command.
+	// Live evidence (1.6.4, 2026-12-27): plan mode let `write_file` and an allowed MCP
+	// tool write a file. The other deny rules stop them, also in a sub-agent.
 	["read-only default", {}, ["-p", "Say OK.", ...AGY_TAIL, ...AGY_READ]],
 	["write", { access: "write" }, ["-p", "Say OK.", ...AGY_TAIL, "--mode", "accept-edits"]],
 	[
@@ -366,11 +372,11 @@ test("a usage limit is usage-limit in each adapter", () => {
 	assert.equal(agyNoJson.error.code, "usage-limit");
 });
 
-test("antigravity read access: no --sandbox, and the deny rule is one JSON argument", () => {
+test("antigravity read access: no --sandbox, and the deny rules are one JSON argument", () => {
 	const args = antigravity.buildInvocation(makeRequest({ to: "antigravity" }), makeCtx()).args;
 	assert.ok(!args.includes("--sandbox"));
 	const settings = args[args.indexOf("--settings") + 1];
-	assert.deepEqual(JSON.parse(settings), { permissions: { deny: ["command(*)"] } });
+	assert.deepEqual(JSON.parse(settings), { permissions: { deny: ["command(*)", "write_file(*)", "mcp(*)", "execute_url(*)", "read_url(*)"] } });
 	assert.equal(args.filter((arg) => arg === "--settings").length, 1);
 	assert.doesNotMatch(args.join(" "), /dangerously|bypass/i);
 });
