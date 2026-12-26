@@ -67,13 +67,21 @@ test("execute reports a missing program in spawnError and does not reject", asyn
 
 const LIMIT_MS = 987_654;
 
-/** Call `start` and hold each timer of exactly `ms` that it sets. `fire` runs the held timer. */
+/**
+ * Call `start` and hold the timer of exactly `ms` that it sets. `fire` runs its
+ * callback now. `waits` is true until the code under test clears the timer.
+ */
 function holdTimer(ms, start) {
 	const realSetTimeout = globalThis.setTimeout;
 	let held;
-	globalThis.setTimeout = (callback, delay, ...rest) => (delay === ms ? ((held = callback), undefined) : realSetTimeout(callback, delay, ...rest));
+	let timer;
+	globalThis.setTimeout = (callback, delay, ...rest) => {
+		if (delay !== ms) return realSetTimeout(callback, delay, ...rest);
+		held = callback;
+		return (timer = realSetTimeout(() => {}, 2 ** 31 - 1));
+	};
 	try {
-		return { pending: start(), fire: () => held() };
+		return { pending: start(), fire: () => held(), waits: () => timer.hasRef() };
 	} finally {
 		globalThis.setTimeout = realSetTimeout;
 	}
@@ -414,10 +422,26 @@ test("execute gives the real result of a finished target when a helper holds its
 	assert.equal(alive(readPid(dir, "helper")), true, "the helper can be a server that the task had to start");
 });
 
+// An open pipe keeps a Node process alive. `hd` must end while the helper runs on.
+test("a caller of execute can end while a helper of the target holds the output", bounded, async (t) => {
+	const dir = treeFolder(t);
+	const caller = `
+		const { execute } = await import(${JSON.stringify(new URL("../../src/util/exec.mjs", import.meta.url).href)});
+		const result = await execute(process.execPath, ["-e", ${JSON.stringify(targetWithHelper(dir, ""))}], { killTree: true, outputWaitMs: 300 });
+		console.log(result.code, result.helperMayRun);`;
+	const result = await execute(node, ["--input-type=module", "-e", caller], { timeoutMs: START_LIMIT_MS });
+	assert.equal(result.stdout.trim(), "7 true", result.stderr);
+	assert.equal(result.timedOut, false);
+	assert.equal(alive(readPid(dir, "helper")), true);
+});
+
 test("execute waits 5 seconds for the output of a finished target, and the time limit does not count then", bounded, async (t) => {
 	const dir = treeFolder(t);
-	const { pending, fire } = holdTimer(LIMIT_MS, () => execute(node, ["-e", targetWithHelper(dir, "")], { killTree: true, timeoutMs: LIMIT_MS }));
-	assert.equal(typeof fire, "function");
+	const { pending, waits } = holdTimer(LIMIT_MS, () => execute(node, ["-e", targetWithHelper(dir, "")], { killTree: true, timeoutMs: LIMIT_MS }));
+	let settled = false;
+	pending.then(() => (settled = true));
+	assert.ok(await waitFor(() => !waits(), START_LIMIT_MS));
+	assert.equal(settled, false, "the time limit ends with the target, before the result");
 	const result = await pending;
 	assert.deepEqual([result.code, result.timedOut, result.helperMayRun], [7, false, true]);
 	assert.ok(result.durationMs >= 5000, `${result.durationMs} ms`);
