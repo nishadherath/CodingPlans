@@ -8,7 +8,7 @@ const { resolve, join, delimiter, dirname, isAbsolute } = __imp_0_node_path;
 import * as __imp_1_node_child_process from "node:child_process";
 const { spawn } = __imp_1_node_child_process;
 import * as __imp_2_node_fs from "node:fs";
-const { accessSync, constants, existsSync, readdirSync, statSync, readFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, unlinkSync, appendFileSync, rmSync, writeFileSync } = __imp_2_node_fs;
+const { accessSync, constants, existsSync, readdirSync, statSync, readFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync, appendFileSync, rmSync, writeFileSync } = __imp_2_node_fs;
 import * as __imp_3_node_os from "node:os";
 const { homedir, userInfo, tmpdir } = __imp_3_node_os;
 
@@ -203,7 +203,7 @@ __ns_src_dispatch_envelope_mjs = (() => {
 const { redact } = __ns_src_dispatch_parse_mjs;
 
 const SCHEMA = "harness-dispatch/1";
-const VERSION = "0.4.0";
+const VERSION = "0.4.1";
 
 /** Process exit code for each `error.code`. */
 const EXIT_CODES = {
@@ -1929,10 +1929,14 @@ __ns_src_dispatch_logs_mjs = (() => {
 //
 // Why a cleanup: nothing deleted the logs, so they grew without a limit. The
 // cleanup is deliberately narrow, because a delete in a shared temporary
-// folder is a risk. It looks only in the log folder, takes only a regular file
+// folder is a risk. It looks only in the log folders of this user, takes only a regular file
 // (never a link, never a folder) whose name is exactly that of an `hd` log, and
 // only when the file is older than the limit. Any error is ignored: the
 // cleanup must never fail a run.
+//
+// Why the cleanup also looks at sibling folders: when the plain folder name is
+// taken (a file, a link, a folder of another user), each run makes a new folder
+// `<name>-XXXXXX`. Without this, the logs in those folders would stay for ever.
 
 
 
@@ -1963,10 +1967,28 @@ function defaultUserKey() {
 	}
 }
 
-/** The folder name of a user. A character outside a safe set cannot change the path. */
+/**
+ * The folder name of a user. A character outside a safe set cannot change the path.
+ *
+ * A hyphen in the key becomes `_`. The hyphen separates the key from the random
+ * part of a sibling folder. So the folder of the user `bob-abcdef` can never
+ * look like a sibling folder of the user `bob`. This protects Windows, where
+ * no owner check exists.
+ */
 function logFolderName(userKey) {
-	const safe = String(userKey ?? "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64) || "user";
+	const safe = String(userKey ?? "").replace(/[^A-Za-z0-9._]/g, "_").slice(0, 64) || "user";
 	return `harness-dispatch-${safe}`;
+}
+
+/** The numeric id of this user. Windows has none: then no owner check applies. */
+const currentUid = () => process.getuid?.();
+
+/**
+ * True for a real folder (not a link) that belongs to the user `uid`.
+ * `uid` is a parameter so that a test can run the owner check on each system.
+ */
+function isOwnFolder(info, uid) {
+	return info.isDirectory() && !info.isSymbolicLink() && (uid === undefined || info.uid === uid);
 }
 
 /**
@@ -1977,7 +1999,7 @@ function logFolderName(userKey) {
  *
  * @returns {string} The folder path. It throws when no folder can be made.
  */
-function ensureLogFolder(tmpRoot, userKey = defaultUserKey()) {
+function ensureLogFolder(tmpRoot, userKey = defaultUserKey(), { uid = currentUid() } = {}) {
 	mkdirSync(tmpRoot, { recursive: true });
 	const name = logFolderName(userKey);
 	const folder = join(tmpRoot, name);
@@ -1988,8 +2010,7 @@ function ensureLogFolder(tmpRoot, userKey = defaultUserKey()) {
 		if (error.code !== "EEXIST") throw error;
 	}
 	const info = lstatSync(folder);
-	const mine = info.isDirectory() && !info.isSymbolicLink() && (typeof process.getuid !== "function" || info.uid === process.getuid());
-	if (!mine) return mkdtempSync(join(tmpRoot, `${name}-`));
+	if (!isOwnFolder(info, uid)) return mkdtempSync(join(tmpRoot, `${name}-`));
 	// A folder that an older run made with a loose mode: close it.
 	if (process.platform !== "win32" && (info.mode & 0o077) !== 0) chmodSync(folder, 0o700);
 	return folder;
@@ -2012,16 +2033,18 @@ function logNamePattern(targetIds) {
  * @param {RegExp} options.pattern  See `logNamePattern`.
  * @param {number} options.days  Age limit. 0 does nothing.
  * @param {number} options.nowMs
+ * @param {number} [options.uid]  A folder of another user is left alone (POSIX).
+ * @param {Function} [options.unlink]  `unlinkSync`. A test replaces it, because
+ *   no portable way makes a real delete fail.
  * @returns {number} How many files were deleted.
  */
-function cleanupLogs(folder, { pattern, days, nowMs }) {
+function cleanupLogs(folder, { pattern, days, nowMs, uid = currentUid(), unlink = unlinkSync }) {
 	if (!(days > 0)) return 0;
 	let deleted = 0;
 	try {
 		const limit = nowMs - days * DAY_MS;
 		// The folder itself must not be a link: a read would follow it out of the folder.
-		const root = lstatSync(folder);
-		if (!root.isDirectory() || root.isSymbolicLink()) return 0;
+		if (!isOwnFolder(lstatSync(folder), uid)) return 0;
 		for (const entry of readdirSync(folder, { withFileTypes: true })) {
 			// `Dirent` does not follow a link: a link is not a file here.
 			if (!entry.isFile() || !pattern.test(entry.name)) continue;
@@ -2030,7 +2053,7 @@ function cleanupLogs(folder, { pattern, days, nowMs }) {
 				// Check again at the moment of the delete: the entry can have changed.
 				const info = lstatSync(path);
 				if (!info.isFile() || info.isSymbolicLink() || info.mtimeMs >= limit) continue;
-				unlinkSync(path);
+				unlink(path);
 				deleted += 1;
 			} catch {
 				// A file that cannot be deleted stays. The run goes on.
@@ -2041,7 +2064,48 @@ function cleanupLogs(folder, { pattern, days, nowMs }) {
 	}
 	return deleted;
 }
-return { LOG_DAYS_DEFAULT, logDays, defaultUserKey, logFolderName, ensureLogFolder, logNamePattern, cleanupLogs };
+
+/**
+ * Clean the plain log folder of the user and each sibling folder
+ * `<name>-XXXXXX` that `ensureLogFolder` made. It never throws.
+ *
+ * A sibling folder is removed only when it is empty and old. A young folder
+ * can belong to a run that still works.
+ *
+ * @param {string} tmpRoot  The temporary folder of the system.
+ * @param {string} userKey  See `logFolderName`.
+ * @param {object} options  The options of `cleanupLogs`, and `keep`: the folder
+ *   of this run, which is never removed.
+ * @returns {number} How many files were deleted.
+ */
+function cleanupLogFolders(tmpRoot, userKey, { keep, ...options }) {
+	const { days, nowMs, uid = currentUid() } = options;
+	if (!(days > 0)) return 0;
+	const name = logFolderName(userKey);
+	let deleted = cleanupLogs(join(tmpRoot, name), options);
+	try {
+		const prefix = `${name}-`;
+		for (const entry of readdirSync(tmpRoot, { withFileTypes: true })) {
+			// The six characters that `mkdtemp` adds.
+			if (!entry.isDirectory() || !entry.name.startsWith(prefix) || !/^[A-Za-z0-9]{6}$/.test(entry.name.slice(prefix.length))) continue;
+			try {
+				const folder = join(tmpRoot, entry.name);
+				// Read the age first: a delete in the folder makes its time new.
+				const info = lstatSync(folder);
+				if (!isOwnFolder(info, uid)) continue;
+				deleted += cleanupLogs(folder, options);
+				// `rmdirSync` fails for a folder that is not empty. That is the test for empty.
+				if (folder !== keep && info.mtimeMs < nowMs - days * DAY_MS) rmdirSync(folder);
+			} catch {
+				// The folder stays. The next one is still cleaned.
+			}
+		}
+	} catch {
+		// The temporary folder cannot be read: nothing to do.
+	}
+	return deleted;
+}
+return { LOG_DAYS_DEFAULT, logDays, defaultUserKey, logFolderName, ensureLogFolder, logNamePattern, cleanupLogs, cleanupLogFolders };
 })();
 
 // ======================================================================
@@ -2180,7 +2244,7 @@ const { execute } = __ns_src_util_exec_mjs;
 const { SCHEMA, buildEnvelope, errorEnvelope, DispatchError, truncateText } = __ns_src_dispatch_envelope_mjs;
 const { checkDepth, withDepth } = __ns_src_dispatch_guard_mjs;
 const { HARNESSES, getHarness } = __ns_src_dispatch_harnesses_index_mjs;
-const { cleanupLogs, defaultUserKey, ensureLogFolder, logDays, logFolderName, logNamePattern } = __ns_src_dispatch_logs_mjs;
+const { cleanupLogFolders, defaultUserKey, ensureLogFolder, logDays, logNamePattern } = __ns_src_dispatch_logs_mjs;
 const { PROBE_TIMEOUT_MS, PROCESS_VERSION_CACHE, diagnose, readVersion } = __ns_src_dispatch_resolve_mjs;
 const { recordUse } = __ns_src_dispatch_usage_mjs;
 
@@ -2194,6 +2258,8 @@ function defaultDeps() {
 		tmpRoot: tmpdir(),
 		// The cleanup and the log writer both read it. Without it they used two folders.
 		userKey: defaultUserKey(),
+		// For the owner check of the log folders. Windows has no user id.
+		uid: process.getuid?.(),
 		randomId: () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
 		isDirectory: (path) => {
 			try {
@@ -2225,7 +2291,8 @@ function readTempFiles(paths) {
  */
 function writeLog(deps, folder, request, result) {
 	try {
-		mkdirSync(folder, { recursive: true });
+		// The mode matters only when a cleaner removed the folder during the run.
+		mkdirSync(folder, { recursive: true, mode: 0o700 });
 		const file = join(folder, `${request.to}-${deps.randomId()}.log`);
 		// The envelope `exit_code` is the code of hd. The raw code of the target is kept here.
 		const status = `=== exit code: ${result.code ?? "none"}, signal: ${result.signal ?? "none"}, timed out: ${result.timedOut === true} ===`;
@@ -2246,12 +2313,14 @@ function writeLog(deps, folder, request, result) {
 async function dispatch(request, overrides = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
 	// One place writes the record, so each way out of a started run is counted.
-	let started = false;
-	const envelope = await runTask(request, deps, () => (started = true));
-	if (started) recordUse(deps.env, envelope, deps.now());
+	const run = { started: false, logFolder: undefined };
+	const envelope = await runTask(request, deps, run);
+	if (run.started) recordUse(deps.env, envelope, deps.now());
 	// At the end, so that the cleanup does not delay the start of the target.
-	// `cleanupLogs` never throws. It looks only in the private log folder.
-	cleanupLogs(join(deps.tmpRoot, logFolderName(deps.userKey)), {
+	// It never throws. It looks only in the private log folders of this user.
+	cleanupLogFolders(deps.tmpRoot, deps.userKey, {
+		keep: run.logFolder,
+		uid: deps.uid,
 		pattern: logNamePattern(HARNESSES.map((adapter) => adapter.id)),
 		days: logDays(deps.env),
 		nowMs: deps.now(),
@@ -2259,8 +2328,8 @@ async function dispatch(request, overrides = {}) {
 	return envelope;
 }
 
-/** The flow of `dispatch`. It calls `onStart` when the target program ran. */
-async function runTask(request, deps, onStart) {
+/** The flow of `dispatch`. It notes in `run` whether the target ran, and its log folder. */
+async function runTask(request, deps, run) {
 	const startedAt = deps.now();
 	const base = { harness: request.to, model: request.model, effort: request.effort, access: request.access };
 	const fail = (code, message, extra = {}) =>
@@ -2290,11 +2359,13 @@ async function runTask(request, deps, onStart) {
 	// The private folder (mode 0700 on POSIX) also holds the logs of this user.
 	let privateFolder;
 	try {
-		privateFolder = ensureLogFolder(deps.tmpRoot, deps.userKey);
-	} catch {
-		// No safe folder: use the plain name. A write error then shows where it fails.
-		privateFolder = join(deps.tmpRoot, logFolderName(deps.userKey));
+		privateFolder = ensureLogFolder(deps.tmpRoot, deps.userKey, { uid: deps.uid });
+	} catch (error) {
+		// A folder that the check refused is never used. Stop before the target
+		// starts, so that the run uses no plan quota.
+		return fail("target-error", `hd cannot make a private log folder in the temporary folder ${deps.tmpRoot} (${error.code ?? error.message}). The target did not start. Correct TEMP or TMPDIR, and run the command again.`);
 	}
+	run.logFolder = privateFolder;
 	const runFolder = join(privateFolder, `run-${deps.randomId()}`);
 	const ctx = {
 		env: deps.env,
@@ -2326,7 +2397,7 @@ async function runTask(request, deps, onStart) {
 			input: invocation.stdin ?? undefined,
 			killTree: true,
 		});
-		if (!result.spawnError) onStart();
+		if (!result.spawnError) run.started = true;
 		const logFile = writeLog(deps, privateFolder, request, result);
 		const duration = deps.now() - startedAt;
 		const after = { log_file: logFile, duration_ms: duration };
@@ -2384,8 +2455,9 @@ async function runTask(request, deps, onStart) {
 /** `list`: each target, its executable and its version. No model call. */
 async function listTargets(overrides = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
-	const targets = [];
-	for (const adapter of HARNESSES) {
+	// In parallel: a slow target must not add its probe time to the others.
+	// `Promise.all` keeps the order of the adapters.
+	const targets = await Promise.all(HARNESSES.map(async (adapter) => {
 		const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
 		const entry = { id: adapter.id, name: adapter.name, cli: adapter.cli, installed: found.state !== "not-installed", startable: false, probe: null, executable: null, via: null, version: null };
 		if (found.state === "ok") {
@@ -2393,8 +2465,8 @@ async function listTargets(overrides = {}) {
 			// `probe: "slow"` means no answer in time, twice. `startable` is then null (unknown), not false.
 			Object.assign(entry, { startable: probe.startable, probe: probe.probe, executable: found.command, via: found.via, version: probe.version });
 		}
-		targets.push(entry);
-	}
+		return entry;
+	}));
 	return { schema: SCHEMA, ok: true, command: "list", targets };
 }
 
@@ -2407,14 +2479,13 @@ async function listTargets(overrides = {}) {
 async function doctor(selection, overrides = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
 	const adapters = selection ? [getHarness(selection)] : HARNESSES;
-	const checks = [];
-	for (const adapter of adapters) {
+	// In parallel, for the same reason as in `listTargets`. Each target has its own `check`.
+	const checks = await Promise.all(adapters.map(async (adapter) => {
 		const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
 		const check = { id: adapter.id, installed: found.state !== "not-installed", startable: false, probe: null, authenticated: null, version: null, notes: [] };
 		if (found.state !== "ok") {
 			check.notes.push(found.message);
-			checks.push(check);
-			continue;
+			return check;
 		}
 		const probe = await readVersion(found, deps.exec, adapter.versionArgs, deps.versionCache);
 		check.startable = probe.startable;
@@ -2433,8 +2504,8 @@ async function doctor(selection, overrides = {}) {
 		} else {
 			check.notes.push("This target has no sign-in status command. Authentication is unknown.");
 		}
-		checks.push(check);
-	}
+		return check;
+	}));
 	// A slow target is unknown, not broken: it is not "unavailable" (exit 3).
 	// It is not "ok" either, so it gives exit code 1 until a later run answers.
 	const unavailable = checks.some((check) => !check.installed || check.startable === false);
