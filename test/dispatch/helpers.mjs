@@ -39,5 +39,5 @@ export function makeCtx(overrides = {}) {
 
 /** The result shape of `execute`. */
 export function makeResult(overrides = {}) {
-	return { code: 0, signal: null, stdout: "", stderr: "", timedOut: false, spawnError: null, durationMs: 5, ...overrides };
+	return { code: 0, signal: null, stdout: "", stderr: "", timedOut: false, spawnError: null, helperMayRun: false, durationMs: 5, ...overrides };
 }
