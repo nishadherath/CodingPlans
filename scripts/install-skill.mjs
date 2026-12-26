@@ -13,7 +13,7 @@
 // Rule for agent sessions: do not run this script with --apply on the real
 // home folder. The operator does that after acceptance.
 
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,9 +62,11 @@ Usage:
   --home <dir>    Use this home folder. Default: your home folder.
   --apply         Make the changes. Without it, the script only prints them.
   --uninstall     Remove folders that this installer made.
-  --check         Compare the installed SKILL.md and scripts/hd.mjs with the
-                  repository. Print one line for each folder: current, different,
-                  missing or not installed by the installer. Write nothing.
+  --check         Compare every file of each installed copy with the repository
+                  (all but the marker file). An extra, a missing or a changed
+                  file, or a link, gives "different". Print one line for each
+                  folder: current, different, missing or not installed by the
+                  installer. Write nothing.
                   Exit code 0: no installed copy is different. 1: one is
                   different. 2: usage error. Do not use it with --apply or --uninstall.
 `;
@@ -133,8 +135,36 @@ export function plan({ home, targets, uninstall }) {
 	});
 }
 
-/** The files that --check compares, relative to the skill folder. */
-const CHECKED_FILES = ["SKILL.md", join("scripts", "hd.mjs")];
+/**
+ * The relative paths of all files below `root`, sorted, without the marker.
+ * Null when the tree holds a link or another special entry: --check does not
+ * follow a link, because the files behind it are not the installed copy.
+ */
+function fileList(root, folder = "") {
+	const files = [];
+	for (const entry of readdirSync(join(root, folder), { withFileTypes: true })) {
+		const path = join(folder, entry.name);
+		if (entry.isDirectory()) {
+			const inner = fileList(root, path);
+			if (!inner) return null;
+			files.push(...inner);
+		} else if (!entry.isFile()) return null;
+		else if (path !== MARKER) files.push(path);
+	}
+	return files.sort();
+}
+
+/** True when both folders hold the same files with the same bytes. */
+function sameFiles(source, dest) {
+	try {
+		const wanted = fileList(source);
+		const found = fileList(dest);
+		if (!wanted || !found || wanted.join("\0") !== found.join("\0")) return false;
+		return wanted.every((file) => readFileSync(join(source, file)).equals(readFileSync(join(dest, file))));
+	} catch {
+		return false; // A folder or a file that cannot be read counts as different.
+	}
+}
 
 /**
  * Compare each installed copy with the repository copy. Reads only.
@@ -153,14 +183,7 @@ export function check({ home, targets, source }) {
 		if (!existsSync(dest)) return row("missing");
 		// Without the marker this installer did not make the folder: report it, never judge it.
 		if (!existsSync(join(dest, MARKER))) return row("foreign");
-		const same = CHECKED_FILES.every((file) => {
-			try {
-				return readFileSync(join(source, file)).equals(readFileSync(join(dest, file)));
-			} catch {
-				return false; // A missing installed file counts as different.
-			}
-		});
-		return row(same ? "current" : "different");
+		return row(sameFiles(source, dest) ? "current" : "different");
 	});
 }
 

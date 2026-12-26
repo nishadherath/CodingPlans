@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -204,8 +204,8 @@ test("bad arguments give exit code 2", () => {
 });
 
 // ------------------------------------------------------------------ --check
-// --check compares the installed SKILL.md and scripts/hd.mjs with the
-// repository, byte for byte. It never writes.
+// --check compares every file of an installed copy with the repository, byte
+// for byte. It never writes.
 
 test("--check: current, different, missing and foreign folders, with exit codes", () => {
 	const home = tempHome();
@@ -263,6 +263,51 @@ test("--check with --apply or --uninstall is a usage error; --check on an empty 
 		assert.equal(empty.status, 0);
 		assert.equal((empty.stdout.match(/missing/g) ?? []).length, 4);
 		assert.deepEqual(listing(home), [], "no folder was made");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("--check: an extra file, at any depth, and a changed file that is not SKILL.md or hd.mjs give different", () => {
+	const home = tempHome();
+	try {
+		install(["--apply", "--target", "codex", "--home", home]);
+		const dest = join(home, ".codex", "skills", "harness-dispatch");
+		const run = () => install(["--check", "--target", "codex", "--home", home]);
+		assert.match(run().stdout, /current/, "a fresh install is current");
+		for (const extra of [["evil.mjs"], ["scripts", "evil.mjs"], ["scripts", MARKER], ["new", "deep", "file.txt"]]) {
+			const path = join(dest, ...extra);
+			mkdirSync(join(path, ".."), { recursive: true });
+			writeFileSync(path, "extra\n");
+			const result = run();
+			assert.match(result.stdout, /different/, extra.join("/"));
+			assert.equal(result.status, 1, extra.join("/"));
+			rmSync(path);
+		}
+		assert.match(run().stdout, /current/, "an empty folder is not a file");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("--check: a link inside the copy gives different", (t) => {
+	const home = tempHome();
+	try {
+		install(["--apply", "--target", "codex", "--home", home]);
+		const scripts = join(home, ".codex", "skills", "harness-dispatch", "scripts");
+		// Equal files behind the link: a check that follows it would say `current`.
+		const elsewhere = join(home, "elsewhere");
+		mkdirSync(elsewhere);
+		writeFileSync(join(elsewhere, "hd.mjs"), readFileSync(join(scripts, "hd.mjs")));
+		rmSync(scripts, { recursive: true });
+		try {
+			symlinkSync(elsewhere, scripts, "junction");
+		} catch (error) {
+			return t.skip(`the system refused to make a link (${error.code})`);
+		}
+		const result = install(["--check", "--target", "codex", "--home", home]);
+		assert.match(result.stdout, /different/);
+		assert.equal(result.status, 1);
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}

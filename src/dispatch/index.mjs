@@ -218,8 +218,9 @@ async function runTask(request, deps, onStart) {
 /** `list`: each target, its executable and its version. No model call. */
 export async function listTargets(overrides = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
-	const targets = [];
-	for (const adapter of HARNESSES) {
+	// In parallel: a slow target must not add its probe time to the others.
+	// `Promise.all` keeps the order of the adapters.
+	const targets = await Promise.all(HARNESSES.map(async (adapter) => {
 		const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
 		const entry = { id: adapter.id, name: adapter.name, cli: adapter.cli, installed: found.state !== "not-installed", startable: false, probe: null, executable: null, via: null, version: null };
 		if (found.state === "ok") {
@@ -227,8 +228,8 @@ export async function listTargets(overrides = {}) {
 			// `probe: "slow"` means no answer in time, twice. `startable` is then null (unknown), not false.
 			Object.assign(entry, { startable: probe.startable, probe: probe.probe, executable: found.command, via: found.via, version: probe.version });
 		}
-		targets.push(entry);
-	}
+		return entry;
+	}));
 	return { schema: SCHEMA, ok: true, command: "list", targets };
 }
 
@@ -241,14 +242,13 @@ export async function listTargets(overrides = {}) {
 export async function doctor(selection, overrides = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
 	const adapters = selection ? [getHarness(selection)] : HARNESSES;
-	const checks = [];
-	for (const adapter of adapters) {
+	// In parallel, for the same reason as in `listTargets`. Each target has its own `check`.
+	const checks = await Promise.all(adapters.map(async (adapter) => {
 		const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
 		const check = { id: adapter.id, installed: found.state !== "not-installed", startable: false, probe: null, authenticated: null, version: null, notes: [] };
 		if (found.state !== "ok") {
 			check.notes.push(found.message);
-			checks.push(check);
-			continue;
+			return check;
 		}
 		const probe = await readVersion(found, deps.exec, adapter.versionArgs, deps.versionCache);
 		check.startable = probe.startable;
@@ -267,8 +267,8 @@ export async function doctor(selection, overrides = {}) {
 		} else {
 			check.notes.push("This target has no sign-in status command. Authentication is unknown.");
 		}
-		checks.push(check);
-	}
+		return check;
+	}));
 	// A slow target is unknown, not broken: it is not "unavailable" (exit 3).
 	// It is not "ok" either, so it gives exit code 1 until a later run answers.
 	const unavailable = checks.some((check) => !check.installed || check.startable === false);
