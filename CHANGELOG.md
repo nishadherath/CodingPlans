@@ -10,7 +10,7 @@ Back to the [README](README.md).
 - Records: [the results of stages O1, O3, O4 and O6](docs/analysis/2026-12-26-o-stage-results.md) (baseline, prompt audit, listing cost, model and effort table) and the plan file of this work in `docs/dispatch/`.
 - Acceptance by `claude-opus-5-6` at `high` ([report](docs/dispatch/2026-12-26-acceptance.md)): verdict "accept with changes", 1 high, 4 medium and 6 low findings. Fixed before the tag: the `ask` rules now cover `verify`, `setup`, `fix`, global installs, `gh` messages and releases, the quoted skill path and `git -C x push` (the rules stay a safety net, not a boundary); `model` in the use record is limited to a short id; `0`, `false` and `no` also turn the record off; the cap text no longer says "maximum" and warns that the run can cost more; the stop message says that changed files stay changed; the hook skips `.GIT` in any case and files over 20 MB, and falls back to the project folder when `CLAUDE_PROJECT_DIR` is not set.
 - Known and not fixed: the token fields of a Claude run do not count tokens written to its cache, so use `cost_usd` to compare runs. A stop at the cap with a partial answer drops that text. The quoted-path rule match, and the cap with `--resume` or in write mode, are not proved.
-- The installed skill copies are version 0.2.3 until the operator runs the installer.
+- The operator approved the install on 2026-12-26. The four installed copies are version 0.3.0.
 
 ## Documentation update (2026-12-06, no tag)
 
