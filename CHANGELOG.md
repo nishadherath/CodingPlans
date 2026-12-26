@@ -2,6 +2,15 @@
 
 Back to the [README](README.md).
 
+## 0.4.1 (2026-12-26)
+
+- `hd list` and `hd doctor` probe the targets in parallel. The output keeps the target order. One slow target no longer adds its time to the others (acceptance finding F2 of 0.4.0).
+- Logs (finding F7): the cleanup also looks in the folders `harness-dispatch-<user>-XXXXXX` that `hd` makes when the usual name is taken, and it removes the empty old ones. On POSIX it touches only folders of this user. When `hd` cannot make a safe log folder, the result is `target-error` and the target does not start.
+- A hyphen in the user name becomes `_` in the name of the log folder. If your user name has a hyphen, delete the old folder `harness-dispatch-<name>` by hand.
+- `install-skill.mjs --check` compares all files (finding F8). An extra file, a missing file or a link gives `different`.
+- Added the missing tests of finding F9: the note about slow copies, a delete that fails, and the owner check. A link test that the system refuses is now a skip with its reason.
+- Cost cap: a live run on 2026-12-26 (Claude Code, Haiku 5.5, write access, cap 0.012 USD) stopped after it wrote 4 of 8 files. The files stayed, and the cost was 0.01229 USD. Claude Code prints no answer text at the cap, so `text` is empty. That is a limit of Claude Code, not of `hd`.
+
 ## 0.4.0 (2026-12-26)
 
 - Added `usage.cache_write_tokens` to the result envelope, to the use record and to `hd usage`. It is `null` when the target does not report it. For Claude Code, `hd` reads `modelUsage` when `usage` is all zero, so a run that stopped at the cost cap now shows its real counts. Codex reports it (0 in the proofs). Antigravity prints no such count. The schema string stays `harness-dispatch/1`. The addition is backward compatible for a reader that ignores unknown fields. A reader that rejects unknown fields fails. `startable` of `list` and `doctor` can also be `null` now.
