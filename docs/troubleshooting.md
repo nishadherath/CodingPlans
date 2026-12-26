@@ -44,7 +44,7 @@ The code is `usage-limit`. Wait for the reset time in `error.message`, or use an
 Symptom: the calling agent says that the shell command was denied or refused, and `hd` never starts.
 
 - Antigravity: add the allow rule `command(node)` under `permissions.allow` in its settings.
-- Claude Code CLI: add the allow rule `Bash(node:*)`.
+- Claude Code CLI: add an allow rule for the script path, in the form `Bash(node C:/Users/<you>/.claude/skills/harness-dispatch/scripts/hd.mjs *)` and the same with `PowerShell(`. Call the script with that path, with forward slashes and no quotes. See [install](install.md#the-allow-rule-for-claude-code-cli).
 - Codex as the caller: Codex asks for approval of the exact `node <skill folder>/scripts/hd.mjs` command, because the command must run outside the Codex sandbox. Approve it, and the dispatch works (tested by hand by the operator, 2026-11-20). If you see "This action was rejected due to unacceptable risk", the session had nobody to approve the command, for example a headless `codex exec` run. Run the command that Codex shows you in your own terminal, or use an interactive Codex session.
 
 See [install](install.md).

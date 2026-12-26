@@ -39,7 +39,7 @@ Ask again only if the operator tells you to.
 
 ## 4. Token economy
 
-1. Get the best quality for the fewest tokens. This rule is important.
+1. Get the best quality for the fewest tokens.
 2. Use the cheapest model class that can do the work correctly. Raise the class only after a measured failure.
 3. Use your knowledge of model prices, prompt caches, model switches, harnesses and multi-session workflows to lower cost.
 4. Keep the prompt prefix stable. Do not cause cache misses without a reason.
@@ -47,7 +47,7 @@ Ask again only if the operator tells you to.
 
 ## 5. Handoff protocol
 
-Make a handoff each time one of these changes: the model, the reasoning effort, or the agent (a new session or sub-agent).
+Make a handoff each time one of these changes: the model, the reasoning effort, or the agent (a new session, or a sub-agent that changes files). A sub-agent that only reads and answers needs no handoff: put the brief in its prompt.
 
 1. Write the handoff to `docs/handoffs/YYYY-MM-DD-<stage>.md`. If you have no file access, return it in one block that the operator can copy.
 2. Include only: the goal, the decisions already made, the files and links that matter, the verified facts, the completed work, the open questions, and the exact next action.
@@ -59,7 +59,7 @@ Make a handoff each time one of these changes: the model, the reasoning effort, 
 
 ## 6. Autonomy and gates
 
-The operator approved autonomous handoffs on 2026-11-20.
+The operator approved autonomous handoffs on 2026-11-20. Rules 1, 2 and 5, and the role in section 8, are for the hub session (the main session of the operator). Rule 4, the gates, is for each session, a sub-agent and a dispatched target included.
 
 1. At a handoff, start the next session yourself with the correct model and effort. Do not ask the operator to do it.
 2. Keep `docs/STATUS.md` current. It shows the completed work, the work in progress, the remaining work, and time estimates for both.
@@ -83,9 +83,9 @@ When the operator must decide, give: the decision, the options, the advantages a
 ## 8. Project facts: CodingPlans
 
 - Role, set by the operator on 2026-12-06: you are the main product manager, the chief architect, the lead developer and the primary maintainer of this project. You own the product direction, the design, the code, the tests, the documents and the records. The role does not remove a gate of section 6. The operator owns each decision that section 6 names.
-- Skills and optimization plan: `docs/analysis/2026-12-19-skills-and-optimization-plan.md` (skills, model and effort policy, stages O0 to O6). Read it before you choose a model, an effort level or a skill. No stage of it is approved until `docs/STATUS.md` says so.
+- Skills and optimization plan: `docs/analysis/2026-12-19-skills-and-optimization-plan.md` (skills, model and effort policy, stages O0 to O6). Read it before you choose a model, an effort level or a skill. No stage of it is approved until `docs/STATUS.md` says so. The current model and effort table is in `docs/analysis/2026-12-26-o-stage-results.md`, section 4.
 - Current analysis: `docs/analysis/2026-12-06-project-analysis.md` (deliverables, operation, assessment, status, proposed improvements and their order). Read it before you propose work. It supersedes `docs/analysis/2026-11-20-project-assessment.md` for these topics.
-- Purpose since 2026-11-20: the skill `harness-dispatch` (version 0.3.0, package `harness-dispatch`, `private`). An agent in one harness sends a task to a different harness (Claude Code, Codex, Antigravity; later ZCode, OpenCode, Cline) and gets one JSON result.
+- Purpose since 2026-11-20: the skill `harness-dispatch` (version 0.3.1, package `harness-dispatch`, `private`). An agent in one harness sends a task to a different harness (Claude Code, Codex, Antigravity; later ZCode, OpenCode, Cline) and gets one JSON result.
 - Start with `README.md`. The user documents are in `docs/` (index: `docs/README.md`). Release notes: `CHANGELOG.md`.
 - Specification: `docs/design/harness-dispatch-contract.md`. Read it before you change code.
 - Skill: `skill/harness-dispatch/SKILL.md` (hand-written) and `skill/harness-dispatch/scripts/hd.mjs` (generated bundle). Sources: `src/dispatch/`. Installer: `scripts/install-skill.mjs`.

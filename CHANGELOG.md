@@ -2,6 +2,14 @@
 
 Back to the [README](README.md).
 
+## 0.3.1 (2026-12-26)
+
+- `SKILL.md`, `docs/install.md` and `docs/troubleshooting.md`: the advice for Claude Code CLI is now an allow rule for the script path, not `Bash(node:*)`, which allowed each Node script. Tested with headless runs (see `docs/install.md`): a literal path rule works in `Bash` and in `PowerShell`; a wildcard in the middle matched in `Bash` only; a quoted backslash path did not match.
+- Proved by live runs on 2026-12-26 (Claude Code 2.1.354, Haiku 5.5): the cost cap stops a run in write mode (no file was created) and a resumed run. A stopped run returns no answer text. Not tested: a cap that stops a run after it has changed files.
+- `AGENTS.md`: the hub role and rules 1, 2 and 5 of section 6 are for the hub session, and the gates for each session; a handoff is for a new session or a sub-agent that changes files; the current model table is linked; one emphasis sentence is removed. Section 1 is unchanged.
+- The operator approved the install of 0.3.1 on 2026-12-26. The four installed copies are version 0.3.1.
+- Known: the test `execute: a timeout stops the whole process tree` fails when the machine is at 100 percent CPU and the test files run in parallel. It passes alone. Run `node --test --test-concurrency=1` on a loaded machine.
+
 ## 0.3.0 (2026-12-26)
 
 - Added `hd run --max-cost <usd>`: a cost cap for Claude Code (`--max-budget-usd`). Another target refuses the flag with `usage` (exit 2), because a cap that nothing enforces is worse than none. When Claude Code stops at the cap, the result is `ok` false with `target-error`, and the message names the cap. A live run on Haiku 5.5 with a cap of 0.0001 USD proved the stop on 2026-12-26: the program had spent 0.0059598 USD, so the cost can be above the cap. The test uses the real output (`test/fixtures/claude/real-budget-stop.stdout.json`). Not proved: the cap with `--resume`, and the cap in write mode.

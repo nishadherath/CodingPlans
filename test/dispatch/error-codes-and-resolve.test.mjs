@@ -364,7 +364,9 @@ test("SKILL.md has the table of read access, the Codex warning and the caller no
 	const root = join(import.meta.dirname, "..", "..");
 	const skill = readFileSync(join(root, "skill", "harness-dispatch", "SKILL.md"), "utf8");
 	assert.ok(skill.trimEnd().split(/\r?\n/).length <= 120);
-	assert.match(skill, /Bash\(node:\*\)/);
+	// The advice names the script path, not all of `node` (acceptance finding A3).
+	assert.match(skill, /allow rule for the script path only/);
+	assert.doesNotMatch(skill, /Bash\(node:\*\)/);
 	const contract = readFileSync(join(root, "docs", "design", "harness-dispatch-contract.md"), "utf8");
 	for (const needle of ["--restricted --strict-mcp-config", "approval_policy=\"never\"", "permission_denials", "computer-use"]) {
 		assert.ok(contract.includes(needle), needle);

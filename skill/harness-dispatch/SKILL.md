@@ -109,7 +109,7 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
 - A dispatched agent cannot dispatch again. The variable `HARNESS_DISPATCH_DEPTH` stops loops. Do not change it.
 - A harness whose shell needs an allow rule cannot run `hd` in headless mode without it. Antigravity needs
   `command(node)` under `permissions.allow` in its settings. Without it the call is denied.
-  Claude Code CLI needs a `Bash(node:*)` rule.
+  Claude Code CLI needs an allow rule for the script path only (docs/install.md), not for all of `node`.
 - In Codex Desktop and CLI on Windows, qualify the launcher with the absolute skill path. The child CLI may need to write to its own home directory.
   If the sandbox blocks the launch or those writes, request approval for that exact `node .../scripts/hd.mjs` command.
   In Codex tool calls, use `sandbox_permissions: "require_escalated"` with a short justification. Keep the target's requested `--access`.

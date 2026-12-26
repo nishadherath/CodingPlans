@@ -26,7 +26,7 @@ node <skill folder>/scripts/hd.mjs <command> ...                  # the installe
 | `hd doctor [--to <id>]` | Installed, startable, signed in. | No |
 | `hd models --to <id>` | Model ids. Only Antigravity can list them. For the others the result says so. | No |
 | `hd help` | Print the help. | No |
-| `hd --version` | Print the version (`0.3.0`). | No |
+| `hd --version` | Print the version (`0.3.1`). | No |
 | `hd usage` | Totals of past runs, by target and model. See [the use record](#the-use-record). | No |
 
 Target ids: `claude`, `codex`, `antigravity`.

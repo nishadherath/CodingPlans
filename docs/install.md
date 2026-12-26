@@ -87,9 +87,24 @@ The skill is a Node script. The shell of the calling harness must be allowed to 
 | Caller | What it needs |
 |---|---|
 | Antigravity | The allow rule `command(node)` under `permissions.allow` in its settings. |
-| Claude Code CLI | The allow rule `Bash(node:*)`. |
+| Claude Code CLI | An allow rule for the script path, not for all of `node`. See the next section. |
 | Claude Code desktop | Proved to run the script. |
 | Codex (Desktop and CLI) | No rule to add. The Codex sandbox on Windows can block the launcher, and it blocks the writes of the target CLI in its own home folder. Codex asks you to approve the exact `node <skill folder>/scripts/hd.mjs` command. Approve that command. The operator tested this by hand on 2026-11-20. In a headless `codex exec` run nobody can approve, and Codex refuses `hd run`. |
+
+### The allow rule for Claude Code CLI
+
+Name the installed script and nothing else. Use the full path with forward slashes, then ` *`. Add one rule for each tool that the CLI can use on your machine (on Windows it can use `Bash` or `PowerShell`), and one for each skill folder that you use:
+
+```json
+{ "permissions": { "allow": [
+  "Bash(node C:/Users/<you>/.claude/skills/harness-dispatch/scripts/hd.mjs *)",
+  "PowerShell(node C:/Users/<you>/.claude/skills/harness-dispatch/scripts/hd.mjs *)"
+] } }
+```
+
+Then call the script as `node C:/Users/<you>/.claude/skills/harness-dispatch/scripts/hd.mjs ...`, with no quotes. A path with a space needs quotes, and then the rule needs its own test.
+
+Test result, 2026-12-26, Claude Code 2.1.354, headless (`claude -p`), Haiku 5.5: the PowerShell rule above allowed `hd.mjs --version`. A Bash rule with a wildcard in the middle (`node *harness-dispatch/scripts/hd.mjs *`) allowed it too. The same wildcard rule did not match in PowerShell, and a quoted path with backslashes did not match. An unrelated `node -e` command stayed denied. Rules match command text, not the program, so they are a safety net and not a boundary.
 
 These rules belong to you. The skill does not add them.
 
