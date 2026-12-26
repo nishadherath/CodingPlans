@@ -105,6 +105,15 @@ const exists = (path) => {
 };
 
 /**
+ * The command that installs the folder of one target.
+ * A `--home` of this run is part of it: without it, the command would write to
+ * the real home folder.
+ */
+export function installCommand(id, home) {
+	return `node scripts/install-skill.mjs --target ${id} --apply${home === undefined ? "" : ` --home "${resolve(home)}"`}`;
+}
+
+/**
  * Decide what to do for each target. This function reads the file system and
  * changes nothing.
  *

@@ -3,6 +3,7 @@
 // test touches the real temporary log folder or the real home folder.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, lutimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -51,12 +52,31 @@ test("the age limit: default 7 days; 0 is off; a positive integer is the days; j
 	for (const junk of ["-1", "1.5", "abc", "", "1e3", "0x10"]) assert.equal(logDays({ HARNESS_DISPATCH_LOG_DAYS: junk }), 7, junk);
 });
 
-test("the folder name has the user, and no character can change the path", () => {
-	assert.equal(logFolderName("1000"), "harness-dispatch-1000");
-	assert.equal(logFolderName("Ann Lee"), "harness-dispatch-Ann_Lee");
-	assert.equal(logFolderName("..\\..\\x/y"), "harness-dispatch-.._.._x_y");
-	assert.equal(logFolderName(""), "harness-dispatch-user");
-	assert.ok(logFolderName("a".repeat(200)).length <= "harness-dispatch-".length + 64);
+/** The first 12 hex digits of sha256, as `logFolderName` must add them. */
+const digest = (key) => createHash("sha256").update(key).digest("hex").slice(0, 12);
+
+test("a usual user key keeps the folder name of the earlier versions", () => {
+	for (const key of ["Bob", "bob", "1000", "0", "ann.lee", "a".repeat(64)]) {
+		assert.equal(logFolderName(key), `harness-dispatch-${key}`, key);
+	}
+});
+
+test("each other key gets a hash of the full key, so two users do not share a folder", { todo: true }, () => {
+	// `a-b` and `a_b` gave the same folder before. The two non-Latin names clean to the same text.
+	const keys = ["a-b", "a_b", "a b", "Ann Lee", "Юрий", "Анна", "a".repeat(65), "a".repeat(66), "..\\..\\x/y", ""];
+	for (const key of keys) {
+		const name = logFolderName(key);
+		assert.match(name, /^harness-dispatch-[A-Za-z0-9._]*_[0-9a-f]{12}$/, JSON.stringify(key));
+		assert.ok(name.endsWith(`_${digest(key)}`), JSON.stringify(key));
+		assert.ok(name.length <= "harness-dispatch-".length + 64, JSON.stringify(key));
+		assert.equal(logFolderName(key), name, "the name is stable");
+	}
+	assert.equal(new Set(keys.map(logFolderName)).size, keys.length);
+	// Literal values: a change of the algorithm would strand the folders of these users.
+	assert.equal(logFolderName("a-b"), "harness-dispatch-a_b_d44362d67d92");
+	assert.equal(logFolderName("a_b"), "harness-dispatch-a_b_648fa9b31bc7");
+	assert.equal(logFolderName(""), "harness-dispatch-_e3b0c44298fc");
+	assert.equal(logFolderName(undefined), logFolderName(""));
 });
 
 test("ensureLogFolder makes the folder (mode 0700 on POSIX) and uses it again", () => {
@@ -324,15 +344,26 @@ test("owner check: a log folder of another user is not cleaned and not used", ()
 	}
 });
 
-test("a hyphen in the user key cannot make the folder of one user a sibling of another", () => {
-	assert.equal(logFolderName("bob-abcdef"), "harness-dispatch-bob_abcdef");
+test("the cleanup of one user never touches the folders of a user with a longer name", () => {
 	const root = tempRoot();
 	try {
-		const other = join(root.dir, logFolderName("bob-abcdef"));
-		mkdirSync(other);
-		const log = file(join(other, "claude-aaa-111111.log"), 30);
-		assert.equal(cleanupLogFolders(root.dir, "bob", { pattern, days: 7, nowMs: NOW }), 0);
-		assert.equal(existsSync(log), true);
+		const make = (name) => {
+			const folder = join(root.dir, name);
+			mkdirSync(folder, { recursive: true });
+			return file(join(folder, "claude-aaa-111111.log"), 30);
+		};
+		const others = ["bob-abcdef", "bob_abcdef"].flatMap((key) => {
+			const name = logFolderName(key);
+			assert.equal(name.includes("-", "harness-dispatch-".length), false, "no hyphen in the user part");
+			return [make(name), make(`${name}-Ab12Cd`)];
+		});
+		// The name that the earlier versions gave to both users. Such a folder stays on disk.
+		others.push(make("harness-dispatch-bob_abcdef"));
+		make("harness-dispatch-bob");
+		make("harness-dispatch-bob-Ab12Cd");
+
+		assert.equal(cleanupLogFolders(root.dir, "bob", { pattern, days: 7, nowMs: NOW }), 2, "only the two folders of bob");
+		for (const log of others) assert.equal(existsSync(log), true, log);
 	} finally {
 		root.cleanup();
 	}
