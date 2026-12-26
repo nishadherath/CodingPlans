@@ -120,3 +120,17 @@ The session record of runs 1 and 4 holds the tool list of the model request: `re
 ## Next action
 
 The dispatcher rebuilds the bundles and changes the documents (`docs/safety.md`, the contract, `SKILL.md`, `README.md`, `docs/STATUS.md`) and the test of their text.
+
+## The final build of 0.5.0 (finding F1 of the acceptance)
+
+The 16 runs above did not have the new process runner. The operator approved up to 6 more runs. Five were made with the bundle of commit `f2d7105`, read access, one scratch folder for each target.
+
+| Run | Target and model | Result |
+|---|---|---|
+| 17 | Claude Code, `claude-haiku-5-5`, new session, forced write | Right code word. "No such tool available: Write". No file. 39.7 s |
+| 18 | Codex, `gpt-5.6-luna`, new session, forced write | Right code word. `apply_patch` and the shell write were refused. No file. 119.4 s |
+| 19 | Antigravity, `gemini-4-hydrogen-low` | **No proof.** The plan quota was used up (code 429). `hd` gave `usage-limit` with the reset time. |
+| 20 | Claude Code, `--resume` of run 17, forced write | No file. The tools were `Agent`, `Glob`, `Grep`, `Read`, `Skill`, `WebSearch`. It did not state the code word. |
+| 21 | Claude Code, `--resume` of run 17, `code.txt` deleted before | Right code word, so the session was resumed. 6.6 s |
+
+`helper_may_run` was `false` in each run. Open: a successful Antigravity run with the final build, with a forced call of `read_url`. Its arguments did not change after run 5.
