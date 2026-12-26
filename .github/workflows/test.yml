@@ -22,7 +22,9 @@ jobs:
       # Each system must report its own result.
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Two Mac runners: Apple silicon and Intel. On 2026-12-27 no Apple silicon runner was
+        # free in two runs, and a job that gets no runner fails after 15 minutes.
+        os: [ubuntu-latest, macos-latest, macos-26-intel, windows-latest]
         node: ["22"]
         include:
           # The newest Node shows a change of Node before users meet it.
