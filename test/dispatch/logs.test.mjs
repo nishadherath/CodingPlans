@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import test from "node:test";
 
 import { dispatch } from "../../src/dispatch/index.mjs";
-import { LOG_DAYS_DEFAULT, cleanupLogs, defaultUserKey, ensureLogFolder, logDays, logFolderName, logNamePattern } from "../../src/dispatch/logs.mjs";
+import { LOG_DAYS_DEFAULT, cleanupLogFolders, cleanupLogs, defaultUserKey, ensureLogFolder, logDays, logFolderName, logNamePattern } from "../../src/dispatch/logs.mjs";
 import { fixture, makeRequest, makeResult } from "./helpers.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -39,6 +39,8 @@ function link(target, path, type) {
 		return null;
 	}
 }
+
+const NO_LINK = "the system refused to make a link (Windows needs a right for it)";
 
 test("the age limit: default 7 days; 0 is off; a positive integer is the days; junk is the default", () => {
 	assert.equal(LOG_DAYS_DEFAULT, 7);
@@ -152,7 +154,7 @@ test("cleanup deletes only old files with the exact log name, in the log folder 
 	}
 });
 
-test("cleanup does not follow or delete a link, and does not delete its target", () => {
+test("cleanup does not follow or delete a link, and does not delete its target", (t) => {
 	const root = tempRoot();
 	try {
 		const folder = join(root.dir, "harness-dispatch-u1");
@@ -164,7 +166,7 @@ test("cleanup does not follow or delete a link, and does not delete its target",
 
 		const fileLink = link(targetFile, join(folder, "claude-kkk-111111.log"), "file");
 		const dirLink = link(outside, join(folder, "claude-lll-222222.log"), "junction");
-		if (!fileLink && !dirLink) return; // The system does not allow a link. Nothing to test.
+		if (!fileLink && !dirLink) return t.skip(NO_LINK);
 		const old = new Date(NOW - 100 * DAY);
 		for (const path of [fileLink, dirLink]) if (path) lutimesSync(path, old, old);
 
@@ -177,14 +179,14 @@ test("cleanup does not follow or delete a link, and does not delete its target",
 	}
 });
 
-test("cleanup does not enter a log folder that is a link", () => {
+test("cleanup does not enter a log folder that is a link", (t) => {
 	const root = tempRoot();
 	try {
 		const real = join(root.dir, "real");
 		mkdirSync(real);
 		const victim = file(join(real, "claude-mmm-333333.log"), 100);
 		const folder = link(real, join(root.dir, "harness-dispatch-u1"), "junction");
-		if (!folder) return;
+		if (!folder) return t.skip(NO_LINK);
 		assert.equal(cleanupLogs(folder, { pattern, days: 7, nowMs: NOW }), 0);
 		assert.equal(existsSync(victim), true);
 	} finally {
@@ -276,6 +278,137 @@ test("a cleanup that cannot delete does not fail the run", async () => {
 		const envelope = await dispatch(makeRequest({ cwd: box.dir }), { env: box.env, exec: okExec, tmpRoot: box.tmpRoot, userKey: "tester", now: () => NOW });
 		assert.equal(envelope.ok, true);
 		assert.equal(envelope.error, null);
+	} finally {
+		box.cleanup();
+	}
+});
+
+test("a delete that fails does not stop the cleanup", () => {
+	const root = tempRoot();
+	try {
+		const folder = join(root.dir, "harness-dispatch-u1");
+		mkdirSync(folder);
+		const paths = [file(join(folder, "claude-aaa-111111.log"), 8), file(join(folder, "claude-bbb-222222.log"), 8)];
+		let calls = 0;
+		const unlink = (path) => {
+			calls += 1;
+			if (calls === 1) throw Object.assign(new Error("locked"), { code: "EBUSY" });
+			rmSync(path);
+		};
+		assert.equal(cleanupLogs(folder, { pattern, days: 7, nowMs: NOW, unlink }), 1);
+		assert.equal(calls, 2, "the second file is still tried");
+		assert.equal(paths.filter((path) => existsSync(path)).length, 1);
+	} finally {
+		root.cleanup();
+	}
+});
+
+test("owner check: a log folder of another user is not cleaned and not used", () => {
+	const root = tempRoot();
+	try {
+		const plain = join(root.dir, "harness-dispatch-u1");
+		const sibling = join(root.dir, "harness-dispatch-u1-Ab12Cd");
+		for (const folder of [plain, sibling]) mkdirSync(folder);
+		const logs = [plain, sibling].map((folder) => file(join(folder, "claude-aaa-111111.log"), 30));
+		// The real owner on POSIX, and 0 on Windows. Another id is another user.
+		const owner = lstatSync(plain).uid;
+		const options = { pattern, days: 7, nowMs: NOW };
+
+		assert.equal(cleanupLogFolders(root.dir, "u1", { ...options, uid: owner + 1 }), 0);
+		for (const log of logs) assert.equal(existsSync(log), true, log);
+		assert.notEqual(ensureLogFolder(root.dir, "u1", { uid: owner + 1 }), plain);
+		assert.equal(ensureLogFolder(root.dir, "u1", { uid: owner }), plain);
+		assert.equal(cleanupLogFolders(root.dir, "u1", { ...options, uid: owner }), 2);
+	} finally {
+		root.cleanup();
+	}
+});
+
+test("a hyphen in the user key cannot make the folder of one user a sibling of another", () => {
+	assert.equal(logFolderName("bob-abcdef"), "harness-dispatch-bob_abcdef");
+	const root = tempRoot();
+	try {
+		const other = join(root.dir, logFolderName("bob-abcdef"));
+		mkdirSync(other);
+		const log = file(join(other, "claude-aaa-111111.log"), 30);
+		assert.equal(cleanupLogFolders(root.dir, "bob", { pattern, days: 7, nowMs: NOW }), 0);
+		assert.equal(existsSync(log), true);
+	} finally {
+		root.cleanup();
+	}
+});
+
+test("sibling folders: old logs go, and only an old empty folder is removed", (t) => {
+	const root = tempRoot();
+	try {
+		const make = (name, ageDays, ...logs) => {
+			const folder = join(root.dir, name);
+			mkdirSync(folder);
+			for (const [log, age] of logs) file(join(folder, log), age);
+			const time = new Date(NOW - ageDays * DAY);
+			utimesSync(folder, time, time);
+			return folder;
+		};
+		const emptied = make("harness-dispatch-u1-aaaaaa", 30, ["claude-a-b.log", 30]);
+		const oldEmpty = make("harness-dispatch-u1-bbbbbb", 30);
+		const youngEmpty = make("harness-dispatch-u1-cccccc", 1);
+		const thisRun = make("harness-dispatch-u1-dddddd", 30);
+		const withForeign = make("harness-dispatch-u1-eeeeee", 30, ["keep.txt", 30], ["claude-a-b.log", 30]);
+		// Not the name that `mkdtemp` gives.
+		const others = ["harness-dispatch-u1-abc", "harness-dispatch-u1-abcdefg", "harness-dispatch-u1-abc.de", "harness-dispatch-u10-aaaaaa", "xharness-dispatch-u1-aaaaaa"].map((name) => make(name, 30, ["claude-a-b.log", 30]));
+		const victim = make("victim", 30, ["claude-a-b.log", 30]);
+		const linked = link(victim, join(root.dir, "harness-dispatch-u1-ffffff"), "junction");
+		if (!linked) t.diagnostic(NO_LINK);
+
+		const deleted = cleanupLogFolders(root.dir, "u1", { pattern, days: 7, nowMs: NOW, keep: thisRun });
+
+		assert.equal(deleted, 2);
+		for (const gone of [emptied, oldEmpty]) assert.equal(existsSync(gone), false, gone);
+		for (const stays of [youngEmpty, thisRun, join(withForeign, "keep.txt"), join(victim, "claude-a-b.log"), ...others.map((folder) => join(folder, "claude-a-b.log"))]) assert.equal(existsSync(stays), true, stays);
+		assert.equal(existsSync(join(withForeign, "claude-a-b.log")), false);
+
+		// `0` turns off the whole cleanup, the siblings also.
+		const off = make("harness-dispatch-u1-gggggg", 30, ["claude-a-b.log", 30]);
+		assert.equal(cleanupLogFolders(root.dir, "u1", { pattern, days: 0, nowMs: NOW }), 0);
+		assert.equal(existsSync(join(off, "claude-a-b.log")), true);
+		assert.equal(cleanupLogFolders(join(root.dir, "missing"), "u1", { pattern, days: 7, nowMs: NOW }), 0);
+	} finally {
+		root.cleanup();
+	}
+});
+
+test("dispatch cleans the sibling folders, also when the plain name is taken", async () => {
+	const box = sandbox();
+	try {
+		mkdirSync(box.tmpRoot);
+		writeFileSync(join(box.tmpRoot, "harness-dispatch-tester"), "a file in the way");
+		const older = join(box.tmpRoot, "harness-dispatch-tester-aaaaaa");
+		mkdirSync(older);
+		file(join(older, "claude-old-aaaaaa.log"), 30);
+		const time = new Date(NOW - 30 * DAY);
+		utimesSync(older, time, time);
+
+		const envelope = await dispatch(makeRequest({ cwd: box.dir }), { env: box.env, exec: okExec, tmpRoot: box.tmpRoot, userKey: "tester", now: () => NOW });
+
+		assert.equal(envelope.ok, true);
+		assert.equal(existsSync(older), false);
+		assert.equal(existsSync(envelope.log_file), true, "the folder of this run stays");
+	} finally {
+		box.cleanup();
+	}
+});
+
+test("no safe log folder: an error before the target starts", async () => {
+	const box = sandbox();
+	try {
+		// A file in the place of the temporary folder: no folder can be made in it.
+		writeFileSync(box.tmpRoot, "not a folder");
+		const exec = async () => assert.fail("the target must not start");
+		const envelope = await dispatch(makeRequest({ cwd: box.dir }), { env: box.env, exec, tmpRoot: box.tmpRoot, userKey: "tester", now: () => NOW });
+		assert.equal(envelope.error.code, "target-error");
+		assert.match(envelope.error.message, /private log folder.*did not start/s);
+		assert.equal(envelope.exit_code, 1);
+		assert.equal(envelope.log_file, null);
 	} finally {
 		box.cleanup();
 	}

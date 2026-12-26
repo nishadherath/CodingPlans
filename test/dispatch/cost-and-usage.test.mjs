@@ -21,6 +21,10 @@ const isWindows = process.platform === "win32";
 // metadata is removed. The run was stopped after it spent 0.0059598 USD.
 const BUDGET_STOP = fixture("claude", "real-budget-stop.stdout.json");
 
+// REAL: captured on 2026-12-26, --access write with a cap of 0.012 USD. The
+// session made 4 of 8 files and then stopped. The ids are replaced.
+const BUDGET_STOP_WRITE = fixture("claude", "real-budget-stop-write.stdout.json");
+
 /** A temp folder with stand-in executables. `env` has its home in that folder. */
 function sandbox() {
 	const dir = mkdtempSync(join(tmpdir(), "hd-usage-test-"));
@@ -117,6 +121,17 @@ test("a stop at the cap is a failure that names the cap (real output)", async ()
 			assert.equal(envelope.cost_usd, 0.0059598);
 			assert.equal(envelope.session_id, "00000000-0000-4000-8000-000000000001");
 		}
+	});
+});
+
+test("a stop at the cap after file changes: the cap, the cost, and no text (real output)", async () => {
+	await inSandbox(async (box) => {
+		const envelope = await run(box, { access: "write", maxCostUsd: 0.012 }, { exec: async () => makeResult({ code: 1, stdout: BUDGET_STOP_WRITE }) });
+		assert.equal(envelope.error.code, "target-error");
+		assert.match(envelope.error.message, /cost cap of 0\.012 USD \(--max-cost\).*stay changed/s);
+		assert.equal(envelope.cost_usd.toFixed(8), "0.01229264");
+		// Claude Code prints no answer when it stops at the cap.
+		assert.equal(envelope.text, "");
 	});
 });
 

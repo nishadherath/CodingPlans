@@ -43,6 +43,13 @@ test("claude: a stop at the cost cap has a `usage` of zeros, so the counts come 
 	});
 });
 
+test("claude: a stop after file changes keeps `usage`, which leaves out the last model call", () => {
+	// `modelUsage` of the same run has 43,774 cache write tokens. The cost includes them.
+	assert.deepEqual(claudeUsage("real-budget-stop-write.stdout.json"), {
+		input_tokens: 8, output_tokens: 859, cache_read_tokens: 234040, cache_write_tokens: 43412, reasoning_tokens: null, total_tokens: null,
+	});
+});
+
 test("claude: modelUsage is summed over the models", () => {
 	const stdout = JSON.stringify({
 		type: "result", subtype: "success", is_error: false, result: "OK",

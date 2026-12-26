@@ -34,7 +34,7 @@ Target ids: `claude`, `codex`, `antigravity`.
 `doctor` sets `authenticated` to `true`, `false` or `null`. `null` means that the target has no sign-in check. Antigravity has none, so its value is `null`.
 The exit code of `doctor` follows the worst target: 3 when a target is not available, 1 when a target is not signed in or too slow to answer, else 0.
 
-`hd list` and `hd doctor` ask each target for its version. A first start of a target can be slow (52 seconds were seen for `agy`). So `hd` waits up to 60 seconds, and tries one more time after a timeout. A target that does not answer in time on both tries is `"probe": "slow"` with `"startable": null` (unknown). It is not "not startable". Run the command again: the second run is usually fast. `probe` is `"ok"` or `"failed"` for a target that answered. When a second copy of Codex is too slow, `doctor` says that it was left out of the version comparison.
+`hd list` and `hd doctor` ask each target for its version. They ask all targets at the same time. A first start of a target can be slow (52 seconds were seen for `agy`). So `hd` waits up to 60 seconds, and tries one more time after a timeout. A target that does not answer in time on both tries is `"probe": "slow"` with `"startable": null` (unknown). It is not "not startable". Run the command again: the second run is usually fast. `probe` is `"ok"` or `"failed"` for a target that answered. When a second copy of Codex is too slow, `doctor` says that it was left out of the version comparison.
 
 ## Flags of `run`
 
@@ -68,10 +68,13 @@ If the caller stops `hd` on Windows, the target stops too. On POSIX the target c
 `hd` passes it to Claude Code as `--max-budget-usd`. The run can cost more than the cap, because Claude Code tests the cap between model calls. Do not use the cap as a hard limit.
 Codex and Antigravity have no such control. `--max-cost` with one of them is `usage` (exit 2), and no program starts.
 When Claude Code stops at the cap, `ok` is `false`, `error.code` is `target-error`, and the message names the cap.
+Claude Code prints no answer text when it stops at the cap. So `text` is empty.
 The task can be incomplete. With `--access write`, files that the run changed stay changed: look at them before you run the task again. Raise the cap, or make the task smaller.
 
 Proof: on 2026-12-26 a live run on Haiku 5.5 with `--max-cost 0.0001` stopped with the result type `error_max_budget_usd`. It had spent 0.0059598 USD.
-Claude Code tests the cap between model calls, so `cost_usd` can be more than the cap. Not proved: the cap with `--resume`, and the cap in write mode.
+Claude Code tests the cap between model calls, so `cost_usd` can be more than the cap.
+Live runs on 2026-12-26 also proved the cap with `--resume`, a stop before any file change, and a stop after file changes (write mode).
+In the run with file changes, `usage` left out the last model call, but `cost_usd` included it. `usage` had 43,412 cache write tokens, and `modelUsage` had 43,774.
 
 ## Give the prompt
 
@@ -122,7 +125,9 @@ Each `run` prints the same fields, for a success and for a failure.
 | `denied_actions` | Actions that the target denied, for example `"command: Bash"`. `[]` when none. |
 | `log_file` | The raw `stdout` and `stderr` of the target. `null` when no file was written. |
 
-The log file is in a folder for your user in the temporary folder of the operating system: `harness-dispatch-<user id or name>/`. It can hold private code. At each `run`, `hd` deletes the logs in that folder that are older than 7 days. See [safety](safety.md#what-hd-writes-to-disk).
+The log file is in a folder for your user in the temporary folder of the operating system: `harness-dispatch-<user id or name>/`. A hyphen in the name becomes `_`. The file can hold private code.
+When a file, a link or a folder of another user has that name, `hd` uses a new folder `harness-dispatch-<user id or name>-XXXXXX`. When `hd` cannot make a safe folder, the result is `target-error`, and the target does not start.
+At each `run`, `hd` deletes the logs that are older than 7 days, in your folder and in those new folders. It removes a new folder when it is empty and older than 7 days. See [safety](safety.md#what-hd-writes-to-disk).
 The envelope holds no account email and no raw authentication text.
 
 A run that has an answer and a denied action is still `ok`. A run with no answer and a denied action is `permission-denied`.
@@ -132,13 +137,13 @@ A run that has an answer and a denied action is still `ok`. A run with no answer
 Each count is `null` when the target does not report it.
 
 - Claude Code counts the tokens that it writes to the prompt cache apart from `input_tokens`. So `input_tokens` can be 2 while 56,000 tokens were written. `cache_write_tokens` is that count (`usage.cache_creation_input_tokens` of the Claude result). Add `input_tokens`, `cache_read_tokens` and `cache_write_tokens` to get the whole input of a run.
-- A Claude run that stops at the cost cap prints a `usage` of zeros. Then `hd` takes the counts from `modelUsage`, and sums them over the models. A run that `usage` reports with a positive count keeps those numbers.
+- A Claude run that stops at the cost cap can print a `usage` of zeros. Then `hd` takes the counts from `modelUsage`, and sums them over the models. A run that `usage` reports with a positive count keeps those numbers.
 - Codex reports `cache_write_input_tokens` in newer versions. `hd` copies it. For an older version the field is `null`.
 - Antigravity reports no cache write count. The field is always `null`.
 
 The use record and `hd usage` use the same field names. A line that an earlier version wrote has no `cache_write_tokens`. It adds nothing to that total.
 Use `cost_usd` to compare the price of runs. It is set only for Claude Code.
-A resumed Claude run (`--resume`) reports the cost and the `modelUsage` counts of the whole session. So its `cost_usd` includes the earlier runs of that session, and `hd usage` counts those earlier runs again. A resumed run that stops at the cost cap takes its counts from `modelUsage`, so they are session totals as well.
+A resumed Claude run (`--resume`) reports the cost and the `modelUsage` counts of the whole session. So its `cost_usd` includes the earlier runs of that session, and `hd usage` counts those earlier runs again. When a resumed run stops at the cost cap and its `usage` is zeros, its counts come from `modelUsage`. Then they are session totals as well.
 
 ## Exit codes and error codes
 

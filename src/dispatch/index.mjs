@@ -14,7 +14,7 @@ import { execute } from "../util/exec.mjs";
 import { SCHEMA, buildEnvelope, errorEnvelope, DispatchError, truncateText } from "./envelope.mjs";
 import { checkDepth, withDepth } from "./guard.mjs";
 import { HARNESSES, getHarness } from "./harnesses/index.mjs";
-import { cleanupLogs, defaultUserKey, ensureLogFolder, logDays, logFolderName, logNamePattern } from "./logs.mjs";
+import { cleanupLogFolders, defaultUserKey, ensureLogFolder, logDays, logNamePattern } from "./logs.mjs";
 import { PROBE_TIMEOUT_MS, PROCESS_VERSION_CACHE, diagnose, readVersion } from "./resolve.mjs";
 import { recordUse } from "./usage.mjs";
 
@@ -28,6 +28,8 @@ export function defaultDeps() {
 		tmpRoot: tmpdir(),
 		// The cleanup and the log writer both read it. Without it they used two folders.
 		userKey: defaultUserKey(),
+		// For the owner check of the log folders. Windows has no user id.
+		uid: process.getuid?.(),
 		randomId: () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
 		isDirectory: (path) => {
 			try {
@@ -59,7 +61,8 @@ function readTempFiles(paths) {
  */
 function writeLog(deps, folder, request, result) {
 	try {
-		mkdirSync(folder, { recursive: true });
+		// The mode matters only when a cleaner removed the folder during the run.
+		mkdirSync(folder, { recursive: true, mode: 0o700 });
 		const file = join(folder, `${request.to}-${deps.randomId()}.log`);
 		// The envelope `exit_code` is the code of hd. The raw code of the target is kept here.
 		const status = `=== exit code: ${result.code ?? "none"}, signal: ${result.signal ?? "none"}, timed out: ${result.timedOut === true} ===`;
@@ -80,12 +83,14 @@ function writeLog(deps, folder, request, result) {
 export async function dispatch(request, overrides = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
 	// One place writes the record, so each way out of a started run is counted.
-	let started = false;
-	const envelope = await runTask(request, deps, () => (started = true));
-	if (started) recordUse(deps.env, envelope, deps.now());
+	const run = { started: false, logFolder: undefined };
+	const envelope = await runTask(request, deps, run);
+	if (run.started) recordUse(deps.env, envelope, deps.now());
 	// At the end, so that the cleanup does not delay the start of the target.
-	// `cleanupLogs` never throws. It looks only in the private log folder.
-	cleanupLogs(join(deps.tmpRoot, logFolderName(deps.userKey)), {
+	// It never throws. It looks only in the private log folders of this user.
+	cleanupLogFolders(deps.tmpRoot, deps.userKey, {
+		keep: run.logFolder,
+		uid: deps.uid,
 		pattern: logNamePattern(HARNESSES.map((adapter) => adapter.id)),
 		days: logDays(deps.env),
 		nowMs: deps.now(),
@@ -93,8 +98,8 @@ export async function dispatch(request, overrides = {}) {
 	return envelope;
 }
 
-/** The flow of `dispatch`. It calls `onStart` when the target program ran. */
-async function runTask(request, deps, onStart) {
+/** The flow of `dispatch`. It notes in `run` whether the target ran, and its log folder. */
+async function runTask(request, deps, run) {
 	const startedAt = deps.now();
 	const base = { harness: request.to, model: request.model, effort: request.effort, access: request.access };
 	const fail = (code, message, extra = {}) =>
@@ -124,11 +129,13 @@ async function runTask(request, deps, onStart) {
 	// The private folder (mode 0700 on POSIX) also holds the logs of this user.
 	let privateFolder;
 	try {
-		privateFolder = ensureLogFolder(deps.tmpRoot, deps.userKey);
-	} catch {
-		// No safe folder: use the plain name. A write error then shows where it fails.
-		privateFolder = join(deps.tmpRoot, logFolderName(deps.userKey));
+		privateFolder = ensureLogFolder(deps.tmpRoot, deps.userKey, { uid: deps.uid });
+	} catch (error) {
+		// A folder that the check refused is never used. Stop before the target
+		// starts, so that the run uses no plan quota.
+		return fail("target-error", `hd cannot make a private log folder in the temporary folder ${deps.tmpRoot} (${error.code ?? error.message}). The target did not start. Correct TEMP or TMPDIR, and run the command again.`);
 	}
+	run.logFolder = privateFolder;
 	const runFolder = join(privateFolder, `run-${deps.randomId()}`);
 	const ctx = {
 		env: deps.env,
@@ -160,7 +167,7 @@ async function runTask(request, deps, onStart) {
 			input: invocation.stdin ?? undefined,
 			killTree: true,
 		});
-		if (!result.spawnError) onStart();
+		if (!result.spawnError) run.started = true;
 		const logFile = writeLog(deps, privateFolder, request, result);
 		const duration = deps.now() - startedAt;
 		const after = { log_file: logFile, duration_ms: duration };

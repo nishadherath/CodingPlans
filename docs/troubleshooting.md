@@ -20,7 +20,7 @@ Run `hd doctor` to see if a target is installed, startable and signed in. It sta
 | `permission-denied` | 1 | The target needed a permission that it cannot ask for in headless mode. `denied_actions` names it. | Do not retry with a bypass flag. The operator can add an allow rule in the settings of the target. Or use another access mode, if the task allows it. |
 | `timeout` | 1 | The target did not finish within `--timeout` seconds. `hd` stopped the process tree. | Split the task, or raise `--timeout`. Read the log. |
 | `bad-output` | 1 | The output of the target could not be read, or the target ended without a final answer. | Read the log. Check the version of the target (`hd list`). Try one more time at most. |
-| `target-error` | 1 | The target failed for another reason. Also used when `hd` has an internal error, or when a Codex read run could not list MCP servers. | Read `error.message` and the log. |
+| `target-error` | 1 | The target failed for another reason. Also used when `hd` has an internal error, when `hd` cannot make a safe log folder (the target did not start), or when a Codex read run could not list MCP servers. | Read `error.message` and the log. |
 
 After a failure, do not send the same task more than one more time.
 
@@ -57,5 +57,9 @@ A shell that started before you installed Antigravity may not have `agy` on `PAT
 ## The log file
 
 `log_file` in the envelope is the path of the raw output. The file is in the temporary folder of the operating system, in `harness-dispatch-<user>/`, and is named `<target>-<time>-<random>.log`.
-The first line holds the raw exit code of the target, the signal, and whether the run timed out. The file can hold private code. At each run, `hd` deletes the files of that folder with the name of an `hd` log that are older than 7 days (`HARNESS_DISPATCH_LOG_DAYS` changes the days; `0` turns the cleanup off). The old folder `harness-dispatch/` of earlier versions is not cleaned: delete it by hand.
+The first line holds the raw exit code of the target, the signal, and whether the run timed out. The file can hold private code. A hyphen in the user name becomes `_` in the folder name.
+When a file, a link or a folder of another user has the folder name, `hd` uses a new folder `harness-dispatch-<user>-XXXXXX` for each run.
+At each run, `hd` deletes the files with the name of an `hd` log that are older than 7 days, in your folder and in those new folders. It removes a new folder when it is empty and older than 7 days. `HARNESS_DISPATCH_LOG_DAYS` changes the days, and `0` turns the cleanup off.
+The old folder `harness-dispatch/` of earlier versions is not cleaned: delete it by hand.
 `log_file` is `null` when the log could not be written, or when `hd` stopped before it started the target.
+The message "hd cannot make a private log folder" means that the temporary folder is not usable. Correct `TEMP` (Windows) or `TMPDIR` (POSIX), and run the command again.
