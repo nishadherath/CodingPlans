@@ -9,7 +9,7 @@
 //
 // Why a cleanup: nothing deleted the logs, so they grew without a limit. The
 // cleanup is deliberately narrow, because a delete in a shared temporary
-// folder is a risk. It looks only in the log folder, takes only a regular file
+// folder is a risk. It looks only in the log folders of this user, takes only a regular file
 // (never a link, never a folder) whose name is exactly that of an `hd` log, and
 // only when the file is older than the limit. Any error is ignored: the
 // cleanup must never fail a run.
