@@ -1,6 +1,6 @@
 # Live status
 
-Last update: 2026-12-26, after stages O0 to O6 of the optimization plan and the four decisions of the operator on the same day (release 0.3.1), by the maintainer session (`claude-sonnet-5-6`, then `claude-sonnet-5-5` after the operator changed the model). The update before this one was on 2026-12-19.
+Last update: 2026-12-26, after release 0.4.0 (stage P1 and `cache_write_tokens`), by the maintainer session (`claude-sonnet-5-5`, set by the operator). The update before this one was the same day (release 0.3.1).
 
 The hub session updates this file at each handoff and at each gate. Section 6 of `AGENTS.md` gives the rules.
 
@@ -12,13 +12,13 @@ Start with the [README](../README.md). The specification is [design/harness-disp
 
 ## Current state
 
-- **Release:** `0.3.1` on `main`, tag `v0.3.1` (2026-12-26). The tag `v0.3.0` is the release before it. Tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit, and all release tags except `v0.1` and later ones, are new. The tag `v0.1` is on the remote since 2026-12-19.
-- **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The repository and the four installed copies are version 0.3.1 (`--max-cost`, the use record, `hd usage`, a narrow allow rule in the advice for Claude Code CLI).
-- **Work in progress:** stage P1 of the analysis and the field `cache_write_tokens` (finding F2), as release 0.4.0. The operator approved both on 2026-12-26. The plan file is [dispatch/2026-12-26-p1-f2.plan.json](dispatch/2026-12-26-p1-f2.plan.json). Stages P2 to P5 are not approved.
+- **Release:** `0.4.0` on `main`, tag `v0.4.0` (2026-12-26). The tags `v0.3.1` and `v0.3.0` are the releases before it. Tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit are new.
+- **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The repository and the four installed copies are version 0.4.0 (`node scripts/install-skill.mjs --check` says `current` for each folder, 2026-12-26).
+- **Work in progress:** none. Stage P1 of the analysis is done (release 0.4.0). The stages P0, P2, P3, P4 and P5 are not approved.
 - **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. No part of that work is approved.
 - **Optimization plan:** [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) names the skills that lower the cost of the work, gives a model and effort policy, and proposes the stages O0 to O6. The operator approved its stages on 2026-12-26. Results: [analysis/2026-12-26-o-stage-results.md](analysis/2026-12-26-o-stage-results.md) (baseline, prompt audit, listing cost, model and effort table). The acceptance review is [dispatch/2026-12-26-acceptance.md](dispatch/2026-12-26-acceptance.md).
 - **Targets on 2026-12-06:** Claude Code 2.1.316 and Codex 0.167.0-alpha.4.1, the same versions as the proof. **Antigravity is 1.5.23, and the proof is for 1.5.13.** The read mapping of Antigravity is not proved for 1.5.23.
-- **Tests:** 218 tests, 210 pass, 0 fail, 8 skipped (the opt-in live tests of the legacy tool). The bundles are current. Checked on 2026-12-26 with `--test-concurrency=1`. Known race: `execute: a timeout stops the whole process tree` (`test/dispatch/exec.test.mjs`) fails when the machine is at 100 percent CPU and the test files run in parallel (3 of 4 full runs on 2026-12-26, with graft hooks running). It passes alone (6 of 6). The code and the test did not change in this work. `npm run test:quiet` prints about 340 bytes for a passing run.
+- **Tests:** 255 tests, 246 pass, 0 fail, 9 skipped (the opt-in live tests of the legacy tool, and one POSIX-only test). The bundles are current. Checked on 2026-12-26. `npm run test:quiet` prints about 270 bytes for a passing run. Known race: `execute: a timeout stops the whole process tree` (`test/dispatch/exec.test.mjs`) fails when the machine is at 100 percent CPU and the test files run in parallel (3 of 4 full runs earlier on 2026-12-26, with graft hooks running). It passes alone. Use `node --test --test-concurrency=1` on a loaded machine.
 
 ## Install record
 
@@ -26,10 +26,10 @@ Four skill folders serve seven harnesses. Each copy has `SKILL.md` and `scripts/
 
 | Skill folder | Copy | Harnesses that read it | Does each harness load the skill? |
 |---|---|---|---|
-| `~/.claude/skills/harness-dispatch` | Version 0.3.0 | Claude Code. OpenCode reads it too. | Yes. Claude Code desktop lists the skill and used it for the test dispatches. |
-| `~/.codex/skills/harness-dispatch` | Version 0.3.0 | Codex | Yes. A headless `codex exec` run read the skill and followed it. |
-| `~/.gemini/config/skills/harness-dispatch` | Version 0.3.0 | Antigravity | Yes. On 2026-11-21 an `agy` session listed its skills, and the list names `harness-dispatch`. Antigravity does not read the shared folder. |
-| `~/.agents/skills/harness-dispatch` (the shared folder) | Version 0.3.0 | ZCode, OpenCode, Cline, DeepSeek Harness | Yes, for each of the four. ZCode: its command-line program (version 0.17.1) lists the skill one time. OpenCode: the log of the desktop app (version 1.19.5) names the skill. Cline: a headless session (CLI 3.0.65) listed 51 skills, and `harness-dispatch` is one of them. DeepSeek Harness: the slash menu of the desktop app lists the skill under "Skills". |
+| `~/.claude/skills/harness-dispatch` | Version 0.4.0 | Claude Code. OpenCode reads it too. | Yes. Claude Code desktop lists the skill and used it for the test dispatches. |
+| `~/.codex/skills/harness-dispatch` | Version 0.4.0 | Codex | Yes. A headless `codex exec` run read the skill and followed it. |
+| `~/.gemini/config/skills/harness-dispatch` | Version 0.4.0 | Antigravity | Yes. On 2026-11-21 an `agy` session listed its skills, and the list names `harness-dispatch`. Antigravity does not read the shared folder. |
+| `~/.agents/skills/harness-dispatch` (the shared folder) | Version 0.4.0 | ZCode, OpenCode, Cline, DeepSeek Harness | Yes, for each of the four. ZCode: its command-line program (version 0.17.1) lists the skill one time. OpenCode: the log of the desktop app (version 1.19.5) names the skill. Cline: a headless session (CLI 3.0.65) listed 51 skills, and `harness-dispatch` is one of them. DeepSeek Harness: the slash menu of the desktop app lists the skill under "Skills". |
 
 Each "Yes" comes from output of the harness itself. The sources and the check commands are in [handoffs/2026-11-20-h5-skill-loading-check.md](handoffs/2026-11-20-h5-skill-loading-check.md).
 
@@ -40,8 +40,9 @@ History of the installs:
 - 2026-11-21: the operator approved the install of version 0.2.3. The command was `node scripts/install-skill.mjs --apply`. It replaced the copy in each of the four folders.
 - 2026-12-26: the operator approved the install of version 0.3.0, after the push of tag `v0.3.0`. The command was `node scripts/install-skill.mjs --apply`. It replaced the copy in each of the four folders.
 - 2026-12-26: the operator approved the install of version 0.3.1 (the narrow allow rule). The same command replaced the copy in each of the four folders again.
+- 2026-12-26: the operator approved the install of version 0.4.0 (with the approval of stage P1). The same command replaced the copy in each of the four folders. `--check` said `different` before and `current` after, for each folder.
 
-The four installed copies are version 0.3.1 and are identical to the repository (checked with `cmp` on `SKILL.md` and `scripts/hd.mjs` on 2026-12-26, and `hd --version` prints 0.3.1). The proofs in the table are from version 0.2.2. Version 0.3.0 adds `--max-cost` and `hd usage`; no harness has loaded the new copy in a live session yet. Version 0.2.3 changes one sentence of `SKILL.md` and the version number, and the script behaves the same. After the install, ZCode still lists the skill one time, and `hd list` runs from the shared folder.
+The four installed copies are version 0.4.0 and are identical to the repository (checked with `install-skill.mjs --check` on 2026-12-26, and `hd --version` prints 0.4.0). The proofs in the table are from version 0.2.2. Version 0.3.0 adds `--max-cost` and `hd usage`; no harness has loaded the new copy in a live session yet. Version 0.2.3 changes one sentence of `SKILL.md` and the version number, and the script behaves the same. After the install, ZCode still lists the skill one time, and `hd list` runs from the shared folder.
 
 OpenCode reads the shared folder and the Claude Code folder. It thus finds the skill two times, writes one warning about the duplicate name, and uses one copy. The copies are identical.
 
@@ -106,9 +107,11 @@ None of this work is approved. The analysis of 2026-12-06 proposes an order for 
 | `stream-json` sessions for Antigravity (long prompts, warm sessions) | Not planned |
 | Decision G of the optimization plan: switch off the connectors that no stage uses, for this folder. The listings are over the 10 percent threshold (section 3 of the results report). | The operator: it changes app settings. Measure with `/context` before and after. |
 | Stage O5, part 3: new cheap dispatch targets (Cline, ZCode) | The proof method of stage P3 of the analysis, and the operator's approval of P5 |
-| The prompt audit findings A6 to A10 of the results report (persona wording, ASD-STE100 for chat, one example model id) | The operator: they concern `AGENTS.md` section 1 and 2, which hold the operator's own words |
+| The prompt audit findings A6, A8, A9 and A10 of the results report (repeated persona lines, a critic line with no test, ASD-STE100 for chat, one example model id). The operator chose on 2026-12-26: A7 removed, A9 kept, A6 and A8 left. | None. Decided. |
 | The test race in `exec.test.mjs` (see Tests) | A fix of the test or of the kill order, and a loaded machine to prove it |
-| Token fields of a Claude run do not count cache writes. A stop at the cap with a partial answer drops that text. The cap after a run that changed files is not proved (write mode and `--resume` stop at the cap, proved on 2026-12-26). | A later fix (acceptance findings F2, F5) and a live test |
+| Cap after a run that changed files; a stop at the cap with a partial answer drops that text (finding F5 of the first acceptance) | A later fix and a live test |
+| Findings F2 and F7 to F9 of the acceptance of 0.4.0 ([report](dispatch/2026-12-26-acceptance-p1.md)): `doctor` probes the targets one after the other; logs stay when the private folder cannot be made; `--check` ignores extra files in an installed copy; a few missing tests | A later fix |
+| Stages P0 (decisions A to D of the analysis), P2 to P5 | The operator: approval of each stage and each decision |
 | The legacy Cline provider repair | Deferred. The defect list is in [analysis/2026-11-20-project-assessment.md](analysis/2026-11-20-project-assessment.md), section 4. The analysis of 2026-12-06 proposes to move the tool out of `main` (decision B). |
 
 ## Gates that always need the operator
@@ -134,6 +137,7 @@ A live dispatch or live test, an installer run with `--apply`, a real `fix` run 
 | Skills and optimization plan, 2026-12-19 | The skills that help, what each does, a model and effort policy, and 7 stages (O0 to O6) with 4 decisions for the operator. A test run puts 14,642 bytes into the context with the default reporter and 208 bytes with the `dot` reporter. No source code changed. | [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) |
 | Optimization stages O0 to O6, 2026-12-26 | Four pieces by the dispatch plan, merged with `--no-ff`. P2: `--max-cost` and the use record, proved by a live Haiku 5.5 run (the cap stopped the run at 0.0059598 USD). P1: quiet tests, `ask` rules, line-ending hook. P3: baseline (99.62 USD over the project's sessions, the hub 71 percent), prompt audit, listing cost, model table. P4: acceptance by Opus 5.6 at `high`, "accept with changes"; the findings F1 to F11 are fixed or listed. Version 0.3.0, tag `v0.3.0`. | [dispatch/2026-12-26-optimization.plan.json](dispatch/2026-12-26-optimization.plan.json), [handoffs/2026-12-26-o-stages.md](handoffs/2026-12-26-o-stages.md) |
 | Decisions of the operator, 2026-12-26, release 0.3.1 | Applied: findings A1, A2, A4, A5 in `AGENTS.md`. The advice for Claude Code CLI is now a rule for the script path, tested with headless runs. Live proof: the cap stops write mode and a resumed run. Decision G (switch off unused connectors) is the operator's action in the app: `/mcp`, then measure with `/context`. | [CHANGELOG.md](../CHANGELOG.md) |
+| Release 0.4.0, 2026-12-26 | Stage P1 and `cache_write_tokens` by the dispatch plan (pieces Q1 source, Q2 skill and installer, Q3 acceptance by Opus 5.6 at `high`). Probe retry and the state `slow`, logs in a folder for each user with a cleanup, `usage.cache_write_tokens`, `install-skill.mjs --check`, a version test, honest depth-guard text, stale statements corrected. The acceptance found that the log cleanup used another folder than the writer (fixed, with a test). The operator also removed the UI/UX sentence of `AGENTS.md`. | [dispatch/2026-12-26-p1-f2.plan.json](dispatch/2026-12-26-p1-f2.plan.json), [handoffs/2026-12-26-p1-f2.md](handoffs/2026-12-26-p1-f2.md), [CHANGELOG.md](../CHANGELOG.md) |
 
 ## Measured cost
 
