@@ -61,7 +61,7 @@ test("a usual user key keeps the folder name of the earlier versions", () => {
 	}
 });
 
-test("each other key gets a hash of the full key, so two users do not share a folder", { todo: true }, () => {
+test("each other key gets a hash of the full key, so two users do not share a folder", () => {
 	// `a-b` and `a_b` gave the same folder before. The two non-Latin names clean to the same text.
 	const keys = ["a-b", "a_b", "a b", "Ann Lee", "Юрий", "Анна", "a".repeat(65), "a".repeat(66), "..\\..\\x/y", ""];
 	for (const key of keys) {

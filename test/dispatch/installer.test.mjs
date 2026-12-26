@@ -182,7 +182,7 @@ test("without --target, only harnesses whose home folder exists are used", () =>
 	}
 });
 
-test("a skipped folder names the command that installs there, and the command works", { todo: true }, () => {
+test("a skipped folder names the command that installs there, and the command works", () => {
 	const home = tempHome();
 	try {
 		mkdirSync(join(home, ".claude"));
