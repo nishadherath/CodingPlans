@@ -1,0 +1,189 @@
+{
+  "schema": 1,
+  "task": "Stage P1 of the analysis (small corrections) and the cache_write_tokens field (acceptance finding F2), as release 0.4.0",
+  "created": "2026-12-26",
+  "repository": true,
+  "integration_branch": "claude/p1-release",
+  "panel": [
+    {
+      "field": "Node command line tools",
+      "risk": "the retry and the log cleanup break a dispatch or delete files that are not the tool's own",
+      "split": "src and its tests apart from the skill text and the installer",
+      "proof": "unit tests with a replacement exec and a temporary root"
+    },
+    {
+      "field": "privacy and security",
+      "risk": "log deletion reaches outside the log folder; a per-user folder is world readable on POSIX",
+      "split": "acceptance apart from the authors",
+      "proof": "an Opus review that tries to delete a foreign file"
+    },
+    {
+      "field": "installer and release engineering",
+      "risk": "--check reports a copy as current when it is not; the version lives in two places",
+      "split": "installer and version test in one piece with the skill text",
+      "proof": "installer test with --home; a test that compares package.json and VERSION"
+    },
+    {
+      "field": "technical records",
+      "risk": "the contract keeps statements that are no longer true",
+      "split": "stale statements go to the owner of the contract file",
+      "proof": "a grep list of each stale statement, with its fix"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "F3: version probe with a longer limit and one more try; a slow answer is a state that is not not-startable"
+    },
+    {
+      "id": "R2",
+      "text": "F4: SKILL.md and usage.md tell the agent to set its shell limit above --timeout and to use --out; SKILL.md stays at 120 lines"
+    },
+    {
+      "id": "R3",
+      "text": "F8: delete old logs at each run, a folder for each user, mkdtemp for the run folder"
+    },
+    {
+      "id": "R4",
+      "text": "F12: one test that compares package.json and VERSION; stale statements corrected"
+    },
+    {
+      "id": "R5",
+      "text": "F6: the depth guard is stated as it is: it stops an accident"
+    },
+    {
+      "id": "R6",
+      "text": "Installer: a --check mode that compares each installed copy with the repository"
+    },
+    {
+      "id": "R7",
+      "text": "F2: cache_write_tokens in the result usage and in the use record; for Claude, read modelUsage when usage is all zero"
+    },
+    {
+      "id": "R8",
+      "text": "Acceptance of the joined work by a class above the authors"
+    }
+  ],
+  "pieces": [
+    {
+      "id": "Q1",
+      "title": "Source: probe retry, logs, cache tokens, contract",
+      "row": 2,
+      "class": "sonnet",
+      "model": "claude-sonnet-5-6",
+      "effort": "medium",
+      "covers": [
+        "R1",
+        "R3",
+        "R5",
+        "R7",
+        "R4"
+      ],
+      "needs": [],
+      "writes": [
+        "src/dispatch/**",
+        "test/dispatch/cost-and-usage.test.mjs",
+        "test/dispatch/usage-model.test.mjs",
+        "test/dispatch/adapters.test.mjs",
+        "test/dispatch/core.test.mjs",
+        "test/dispatch/dispatch.test.mjs",
+        "test/dispatch/cli.test.mjs",
+        "test/dispatch/probe-slow.test.mjs",
+        "test/dispatch/logs.test.mjs",
+        "test/dispatch/cache-tokens.test.mjs",
+        "test/fixtures/**",
+        "skill/harness-dispatch/scripts/hd.mjs",
+        "dist/**",
+        "docs/usage.md",
+        "docs/safety.md",
+        "docs/design/harness-dispatch-contract.md",
+        "docs/handoffs/2026-11-20-h3-live-verification.md"
+      ],
+      "uses": [],
+      "oracle": "npm test && npm run check:bundles",
+      "savepoints": [
+        "the failing tests",
+        "the oracle passes"
+      ],
+      "branch": "claude/p1-q1",
+      "turns": 45,
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "todo",
+      "restarts": 0
+    },
+    {
+      "id": "Q2",
+      "title": "Skill text, installer --check, version test",
+      "row": 2,
+      "class": "sonnet",
+      "model": "claude-sonnet-5-6",
+      "effort": "medium",
+      "covers": [
+        "R2",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "needs": [],
+      "writes": [
+        "skill/harness-dispatch/SKILL.md",
+        "scripts/install-skill.mjs",
+        "test/dispatch/installer.test.mjs",
+        "test/dispatch/skill.test.mjs",
+        "test/dispatch/error-codes-and-resolve.test.mjs",
+        "test/version.test.mjs",
+        "docs/install.md",
+        "docs/troubleshooting.md"
+      ],
+      "uses": [],
+      "oracle": "npm test",
+      "savepoints": [
+        "the failing tests",
+        "the oracle passes"
+      ],
+      "branch": "claude/p1-q2",
+      "turns": 25,
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "todo",
+      "restarts": 0
+    },
+    {
+      "id": "Q3",
+      "title": "Acceptance of Q1 and Q2",
+      "row": 4,
+      "class": "opus",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "covers": [
+        "R8"
+      ],
+      "needs": [
+        "Q1",
+        "Q2"
+      ],
+      "writes": [
+        "docs/dispatch/2026-12-26-acceptance-p1.md"
+      ],
+      "uses": [],
+      "oracle": "npm test && npm run check:bundles",
+      "savepoints": [
+        "the acceptance report"
+      ],
+      "branch": "claude/p1-q3",
+      "turns": 18,
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "todo",
+      "restarts": 0
+    }
+  ],
+  "reports": {
+    "interval_minutes": 15,
+    "timer": false
+  }
+}
