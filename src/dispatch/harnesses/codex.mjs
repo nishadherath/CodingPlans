@@ -36,10 +36,12 @@ const SANDBOX = { read: "read-only", write: "workspace-write" };
 // A write run keeps the plugins and the servers of the user.
 const READ_OFF_FEATURES = ["plugins", "apps", "computer_use", "browser_use", "browser_use_external", "in_app_browser", "hooks"];
 // The built-in web tool (`web__run`) could send data out in a URL, and no sandbox
-// covers it. Evidence with Codex 0.179.0, 2026-12-27: the model request of a
-// hardened run had `web__run` with "live", "cached", "indexed" and no value, and
-// did not have it with "disabled". `tools.web_search=false` changed nothing, and
-// the `web_search_*` feature flags are deprecated. So this key is the only switch.
+// covers it. Evidence with Codex 0.179.0, 2026-12-27:
+//  - Live: without this key the agent opened https://example.com. With it,
+//    `ALL_TOOLS` had no `web__run`, also on `exec resume` and in a sub-agent.
+//  - Request capture with a local stand-in server: "live", "cached", "indexed" and
+//    no value keep the tool, and so does `tools.web_search=false`. The
+//    `web_search_*` feature flags are deprecated. So this key is the switch.
 const READ_WEB_OFF = 'web_search="disabled"';
 // The servers are listed with plugins and apps off, as in the real run: those two
 // features add servers (for example the computer-use server) that the run never sees.

@@ -6,7 +6,7 @@
 //   --output-format json        one JSON object on stdout
 //   --permission-prompts none   nobody answers a prompt: it is denied
 //   --permission-mode           manual (read) | acceptEdits (write)
-//   --restricted, --strict-mcp-config, --disallowedTools   read access (below)
+//   --restricted, --strict-mcp-config, --tools, --disallowedTools   read access (below)
 //   --max-budget-usd            the cost cap. It works with -p only.
 // The prompt goes on stdin, so it has no size limit and no quoting problem.
 //
@@ -28,9 +28,18 @@ import { resolveNamed } from "../resolve.mjs";
 //  - "--disallowedTools Edit Write NotebookEdit" on top wrote nothing. A deny
 //    rule wins over an allow rule.
 //  - "--strict-mcp-config" keeps MCP servers out (a read question still works).
-// So a read run has the file read and search tools only. The deny list takes
-// several values, so it is the LAST option (the prompt is on stdin).
-const READ_ARGS = ["--permission-mode", "manual", "--restricted", "--strict-mcp-config"];
+// Live runs with 2.1.354 on 2026-12-27:
+//  - These flags still wrote nothing in a forced run. But the init event listed 22
+//    built-in tools, and some of them act outside a read task: `EnterWorktree`
+//    makes a worktree and a branch, `Artifact` publishes a page. `EnterWorktree`
+//    was refused only because the folder was not trusted.
+//  - A deny list misses each new tool. "--tools" is an allow list: with it the init
+//    event listed only the tools below, and a sub-agent had no write tool.
+// So a read run has the file read and search tools, the web search, sub-agents and
+// skills. The deny list stays as a second barrier. It takes several values, so
+// it is the LAST option (the prompt is on stdin).
+const READ_TOOLS = "Read,Glob,Grep,WebSearch,Agent,Skill";
+const READ_ARGS = ["--permission-mode", "manual", "--restricted", "--strict-mcp-config", "--tools", READ_TOOLS];
 const READ_DENY_ARGS = ["--disallowedTools", "Edit", "Write", "NotebookEdit"];
 const WRITE_ARGS = ["--permission-mode", "acceptEdits"];
 

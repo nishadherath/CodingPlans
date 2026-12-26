@@ -42,10 +42,12 @@ export const MAX_PROMPT_CHARS = 24000;
 //  - An allow rule of the user for an MCP server stays in force in plan mode, and
 //    an MCP tool wrote a file. "mcp(*)" stops the MCP tools. It also stops the
 //    browser sub-agent, which works through an MCP server of the program.
+//  - With these rules each file, MCP and command call gave "Matches
+//    user-configured deny rule", also in a sub-agent, and the MCP call also when
+//    an allow rule named the server.
 //  - "execute_url(*)" (the browser opens a page) and "read_url(*)" (a page is
-//    fetched) are the documented actions that can send data out in a URL.
-//  - With these rules each of these calls gave "Matches user-configured deny
-//    rule", also when an allow rule named the same target, and also in a sub-agent.
+//    fetched) are the documented actions that can send data out in a URL. No live
+//    call reached these two rules: the MCP rule stopped the browser before.
 //  - "unsandboxed(*)" is not here: the program ignores it as an invalid rule, and
 //    "command(*)" covers it.
 // So a read run can read and search files. It cannot run a command, write a file

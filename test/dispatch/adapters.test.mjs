@@ -35,7 +35,7 @@ const CLAUDE_BASE = ["-p", "--output-format", "json", "--permission-prompts", "n
 // alone) wrote a file when an allow rule applied. `--restricted` drops the shell
 // tools and the settings files, and the deny list drops the edit tools. The deny
 // list is LAST: it takes several values, and the prompt is on stdin.
-const CLAUDE_READ = ["--permission-mode", "manual", "--restricted", "--strict-mcp-config"];
+const CLAUDE_READ = ["--permission-mode", "manual", "--restricted", "--strict-mcp-config", "--tools", "Read,Glob,Grep,WebSearch,Agent,Skill"];
 const CLAUDE_DENY = ["--disallowedTools", "Edit", "Write", "NotebookEdit"];
 
 const claudeTable = [
@@ -385,9 +385,9 @@ test("antigravity read access: no --sandbox, and the deny rules are one JSON arg
 // Captured by the hub on 2026-11-20 with live runs. The field names below are
 // checked against the files.
 
-test("claude never passes --restricted or the deny list for write access", () => {
+test("claude never passes --restricted, the tool list or the deny list for write access", () => {
 	const args = claude.buildInvocation(makeRequest({ access: "write" }), makeCtx()).args;
-	assert.ok(!args.includes("--restricted") && !args.includes("--disallowedTools") && !args.includes("--strict-mcp-config"));
+	assert.ok(!args.includes("--restricted") && !args.includes("--disallowedTools") && !args.includes("--strict-mcp-config") && !args.includes("--tools"));
 });
 
 test("claude read: the deny list is the last option and has three separate values", () => {
