@@ -4,7 +4,7 @@
 |---|---|
 | Date | 2026-11-20 |
 | Author | Stage 0 session (`claude-fable-5-2`) |
-| Status | Approved direction from the operator. Implementation not started. |
+| Status | Implemented. This contract is kept current: each change of behaviour changes it. The skill version is in `package.json`. |
 | Replaces | The staged plan in `docs/analysis/2026-11-20-project-assessment.md`, section 7 |
 
 ## 1. Goal
@@ -23,7 +23,7 @@ This repository becomes a **skill** named `harness-dispatch`. The skill is one i
 1. One command in, one JSON object out. The calling agent gets the final answer and the token usage only. This keeps the caller's context small.
 2. The script starts a target only by absolute executable path, with no shell. This is the lesson of this repository (Windows shims do not start by bare name).
 3. The default access is read-only. Write access is an explicit option. Version 1 has no option that removes all permission checks.
-4. A dispatched agent cannot dispatch again by default. A depth guard stops loops between harnesses.
+4. A dispatched agent does not dispatch again by default. A depth guard stops loops between harnesses. The guard is one environment variable: it stops an accident, not an intention (section 8, rule 1).
 5. No model id is fixed in code. `--model` goes to the target unchanged.
 6. Each wait has a time limit. A timeout stops the full process tree.
 7. A new target is one new adapter file and one registry line.
@@ -39,6 +39,7 @@ src/dispatch/request.mjs                 validation and defaults
 src/dispatch/envelope.mjs                result envelope
 src/dispatch/guard.mjs                   depth guard
 src/dispatch/usage.mjs                   use record and `hd usage`
+src/dispatch/logs.mjs                    log folder and cleanup of old logs
 src/dispatch/resolve.mjs                 executable resolution
 src/dispatch/harnesses/index.mjs         registry
 src/dispatch/harnesses/claude.mjs
@@ -68,8 +69,8 @@ hd run --to <claude|codex|antigravity>
        [--max-chars <n>]                             default: 20000
        [--max-cost <usd>]                            claude only; default: no cap
        [--out <file>]                                also write the envelope to this file
-hd list                      targets: id, installed, executable path, version. No model call.
-hd doctor [--to <id>]        installed, startable, authenticated. No model call.
+hd list                      targets: id, installed, startable, probe, executable path, version. No model call.
+hd doctor [--to <id>]        installed, startable, probe, authenticated. No model call.
 hd models --to <id>          model ids, where the target CLI can list them
 hd usage                     totals of the use record. No model call.
 hd help | hd --version
@@ -113,7 +114,7 @@ Environment variable `HARNESS_DISPATCH_<ID>_PATH` (for example `HARNESS_DISPATCH
   "text": "final answer of the target",
   "structured": null,
   "truncated": false,
-  "usage": { "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "reasoning_tokens": 0, "total_tokens": 0 },
+  "usage": { "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "reasoning_tokens": 0, "total_tokens": 0 },
   "cost_usd": null,
   "duration_ms": 0,
   "exit_code": 0,
@@ -127,21 +128,26 @@ Environment variable `HARNESS_DISPATCH_<ID>_PATH` (for example `HARNESS_DISPATCH
 2. A usage field that the target does not report is `null`. Do not estimate.
 3. `cost_usd` is set only when the target reports a cost.
 4. `text` longer than `--max-chars` is cut. Then `truncated` is `true`. The full output is in `log_file`.
-5. `log_file` holds the raw `stdout` and `stderr` of the target. Write it under the OS temporary directory, in `harness-dispatch/`.
+5. `log_file` holds the raw `stdout` and `stderr` of the target. Write it under the OS temporary directory, in the per-user folder `harness-dispatch-<user id or name>/` (section 8, rule 5).
 6. `error` is `null` or `{ "code": "...", "message": "..." }`. Do not put an account email or raw authentication text in the envelope.
 7. `denied_actions` is an array of strings such as `"command: Bash"`: the actions that the target denied during the run. It is `[]` when there are none, and for each target that does not report them. A run with an answer and a denied action is still `ok`. A run with no answer and a denied action is `permission-denied`.
 8. `exit_code` is the exit code of `hd`, from the table in section 4. The raw exit code of the target is in `log_file`.
+9. `usage.cache_write_tokens` is the number of input tokens that the target wrote to its prompt cache. It is `null` when the target does not report it. Reason: Claude Code counts these tokens apart from `input_tokens`, so a run could show 2 input tokens while 56,000 were written (acceptance finding F2). Source for each target:
+   - Claude Code: `usage.cache_creation_input_tokens`. When `usage` has no positive count and `modelUsage` has one (a run that stops at the cost cap prints a `usage` of zeros: fixture `real-budget-stop`), the four counts (`input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`) are the sums over the models of `modelUsage` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`). A run that `usage` reports with a positive count keeps the numbers of `usage`, so no existing field changes its meaning.
+   - Codex: `usage.cache_write_input_tokens` of the `turn.completed` event. Newer versions print it (always 0 in the real fixtures). An older version does not: `null`.
+   - Antigravity: the `usage` object has no cache write count (real fixtures). Always `null`.
+10. Schema version. Field 9 is an addition to the envelope and to the use record. It is backward compatible: a reader that ignores unknown fields still works, and no field was removed or changed. So `schema` stays `harness-dispatch/1`. A line of the use record from an earlier version has no `cache_write_tokens`; `hd usage` counts it as not reported.
 
 ### Use record
 
 After each `run` that started a target program, `hd` appends one JSON line to `~/.harness-dispatch/usage.jsonl`.
 
-1. Fields: `ts`, `target`, `model`, `effort`, `access`, `ok`, `error` (code or `null`), `exit_code`, `duration_ms`, `usage`, `cost_usd`. The values are those of the envelope.
+1. Fields: `ts`, `target`, `model`, `effort`, `access`, `ok`, `error` (code or `null`), `exit_code`, `duration_ms`, `usage`, `cost_usd`. The values are those of the envelope. `usage` has the six fields of the envelope, in the same order.
 2. No prompt, answer, file path, session id or e-mail address goes into the line. `model` is stored only when it is a short id (`[other]` otherwise).
 3. `HARNESS_DISPATCH_USAGE_FILE` sets another path. `HARNESS_DISPATCH_USAGE=off` stops the record.
 4. The home folder comes from `USERPROFILE` or `HOME` of the environment. Without both, no line is written.
 5. A failure to write changes neither the envelope nor the exit code.
-6. `hd usage` prints one JSON object: `file`, `recording`, `skipped_lines` and `totals[]` by target and model. A total is `null` when no run reported the value. A record that exists and cannot be read gives `usage` (exit 2).
+6. `hd usage` prints one JSON object: `file`, `recording`, `skipped_lines` and `totals[]` by target and model (the token totals include `cache_write_tokens`). A total is `null` when no run reported the value. A record that exists and cannot be read gives `usage` (exit 2).
 
 ## 6. Adapter interface
 
@@ -231,14 +237,15 @@ An override for a server that the user config does not define fails ("invalid tr
 
 Tools that remain in a hardened read run: `exec_command` and `write_stdin` (sandboxed), `apply_patch` (refused by the sandbox), `view_image`, **the built-in web tool** (it opened a web page), image generation, the goal tools, the multi-agent tools and the MCP resource list tools. Residual risk: a hostile prompt could use the web tool to send data out. No flag for it was tested.
 
-Failure events were confirmed by live runs (2026-11-20): `error` and `turn.failed` carry the message (a JSON document, or text), and `item.completed` with `item.type` `error` is a warning. A usage limit arrives as `error` and `turn.failed` with the text "You've hit your usage limit ... try again at 12:10 PM". It maps to `usage-limit`. The success events are still not confirmed by a live run.
+Failure events were confirmed by live runs (2026-11-20): `error` and `turn.failed` carry the message (a JSON document, or text), and `item.completed` with `item.type` `error` is a warning. A usage limit arrives as `error` and `turn.failed` with the text "You've hit your usage limit ... try again at 12:10 PM". It maps to `usage-limit`.
 
 Choice of the program. One machine can hold several copies of `codex`, with different versions. The service can refuse a model for an old copy (live evidence: 0.154.0 refused `gpt-6.2-astra` and `gpt-5.5` for a ChatGPT account; the Codex Desktop copy 0.167.0-alpha.4.1 accepted the model). So `resolve` collects all candidates and takes the highest version:
 
 1. The override `HARNESS_DISPATCH_CODEX_PATH`, when set. It ends the search.
 2. Each real `codex.exe` on `PATH`; the entry file of each npm `codex.cmd` shim on `PATH` (start `process.execPath` with that file: the official launcher, no copy needed); the folders `~/.local/bin` and `%LOCALAPPDATA%\Programs\codex`; and, on Windows, `%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe` (the Codex Desktop app).
-3. Each candidate runs `--version` one time for each process. The numbers are compared as numbers. A pre-release is lower than the same release (`0.167.0-alpha.4.1` is lower than `0.167.0`, and higher than `0.154.0`). A candidate that cannot answer is skipped. A tie goes to the candidate that comes first in the list above.
-4. With one candidate, no probe runs in `dispatch`. `hd list` shows the selected path (`executable`), how it was found (`via`) and its `version`.
+3. Each candidate runs `--version` one time for each process. The numbers are compared as numbers. A pre-release is lower than the same release (`0.167.0-alpha.4.1` is lower than `0.167.0`, and higher than `0.154.0`). A candidate that cannot answer is skipped. A candidate that is too slow (the probe rule below) has no version, so it is also left out of the comparison. It is not hidden: `diagnose` returns `slowCopies` (the number of slow copies) and `hd doctor` names the count in a note. When no copy answers, the first candidate stays the choice. A tie goes to the candidate that comes first in the list above.
+4. The probe. One `--version` run has a limit of 60 seconds. Reason: a first start of `agy` took 52 seconds in a live check (finding F3), and the earlier limit of 20 seconds made it look broken. After a timeout, the probe runs one more time. A probe that times out twice gives `probe: "slow"` and `startable: null`: the state is unknown, and it is not "not startable". A spawn error or a non-zero exit gives `probe: "failed"` and `startable: false`. An answer gives `probe: "ok"`. `hd list` and `hd doctor` show `probe` for each target. `hd doctor` adds a note for a slow target, sets `ok` to `false`, and uses exit code 1 (not 3). The envelope of `run` is not changed: a `run` does not need the probe for a single candidate.
+5. With one candidate, no probe runs in `dispatch`. `hd list` shows the selected path (`executable`), how it was found (`via`) and its `version`.
 
 Other targets use the same override and a one-candidate list.
 
@@ -279,11 +286,11 @@ Later work, not in version 1: the `stream-json` mode for long prompts and warm s
 
 ## 8. Safety rules
 
-1. **Depth guard.** Read `HARNESS_DISPATCH_DEPTH` (default 0). Refuse `run` when the depth is equal to or more than `HARNESS_DISPATCH_MAX_DEPTH` (default 1). Start the target with the depth plus 1.
+1. **Depth guard.** Read `HARNESS_DISPATCH_DEPTH` (default 0). Refuse `run` when the depth is equal to or more than `HARNESS_DISPATCH_MAX_DEPTH` (default 1). Start the target with the depth plus 1. The guard is one environment variable. It stops an accident (a loop between harnesses), not an intention: a dispatched agent that unsets the variable or raises the maximum in its own shell can dispatch again. It is a safety net, not a security limit.
 2. **No bypass flags.** Do not pass `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, or `bypassPermissions`.
 3. **No shell.** Use `spawn` with an argument array and an absolute command.
 4. **Timeout.** Stop the process tree. On Windows use `%SystemRoot%\System32\taskkill.exe /PID <pid> /T /F`. On POSIX start the child in its own process group and signal the group.
-5. **Temporary files.** Delete them after the run. Keep the log file.
+5. **Temporary files and logs.** Delete the temporary files after the run. Keep the log file. The log and the temporary files are in one per-user folder, `<tmpdir>/harness-dispatch-<user id or name>`, made with mode 0700 on POSIX (on Windows the mode has no effect). A folder that exists and is a link, a file, or (POSIX) of another user is not used: a new folder with a random name is made. The log file has mode 0600. At each `run`, `hd` deletes files of that folder only, and only a regular file (not a link) with the exact name of an `hd` log (`<target id>-<time>-<random>.log`) that is older than 7 days. `HARNESS_DISPATCH_LOG_DAYS` sets the days (`0` turns the cleanup off). A failure of the cleanup never fails a run.
 6. **Environment.** Give the target the caller's environment plus the depth variable. Do not print the environment.
 
 ## 9. The skill file
@@ -343,7 +350,7 @@ Done means: `npm test` passes, `npm run build:dist` leaves no difference in the 
 
 ## 13. Not verified, and gates
 
-1. The JSON field names of `claude` and `codex` output in sections 7.1 and 7.2 come from memory and from the existing code. A live probe must confirm them. A live probe uses model quota, so the operator must approve it.
+1. The JSON field names of `claude` and `codex` output in sections 7.1 and 7.2 were confirmed by live runs (2026-11-20 and 2026-12-26). The real fixtures in `test/fixtures/claude/` and `test/fixtures/codex/` (`real-*`) are the proof. A new version of a target can change them: a live probe uses model quota, so the operator must approve it.
 2. Read access was tested live for all three targets (section 7). Claude Code: the old mapping was disproved and replaced (7.1). Codex: the sandbox plus `approval_policy="never"` holds for files and shell; the features and servers switched off in a read run remove computer-use, connected apps and MCP tools; the built-in web tool stays (7.2). For `agy`, `--mode plan` alone was shown NOT to enforce read access (section 7.3); `--mode plan` plus a session deny rule for `command(*)` is the mapping (`--sandbox` was shown not to enforce it).
 3. `hd doctor` authentication checks for `agy`: no status command is known. Report `unknown` if there is none.
 4. Gates for every session: a live dispatch, an installer run with `--apply`, `git push`, a release, and a message to an external party.

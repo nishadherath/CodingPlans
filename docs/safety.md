@@ -49,18 +49,21 @@ Live runs created a file on each target in write mode.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after your approval. The target then has the access that `--access` gives. The Codex sandbox does not limit it.
 - Codex read runs fail closed. `hd` lists the MCP servers first, with no model call. If the list fails, the run does not start.
-- Only Windows 11 was tested. On POSIX two defects are open. The first: when the caller stops `hd`, the target can keep running (D6). The second: the log folder is shared between users (D7). The details are in `docs/handoffs/2026-11-20-h2-result.md`.
+- Only Windows 11 was tested. On POSIX two defects are open. The first: when the caller stops `hd`, the target can keep running (D6). The second (D7, closed for new runs by the per-user log folder): the log folder was shared between users. The details are in `docs/handoffs/2026-11-20-h2-result.md`.
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service for the models that were tried. `hd` selects the newest `codex` program that it finds, including the one inside Codex Desktop.
-- The log file holds the raw output of the target and can hold private code. It is in the temporary folder, and `hd` does not delete it.
+- The log file holds the raw output of the target and can hold private code. It is in a folder for your user in the temporary folder. `hd` deletes logs that are older than 7 days (see below). On Windows the mode of the folder has no effect: only the access rules of your temporary folder protect it.
 
 ## What `hd` writes to disk
 
 | What | Where | Content | How to turn it off |
 |---|---|---|---|
-| Log file, one for each run | `harness-dispatch/` in the temporary folder | The raw output of the target. **It can hold private code.** | No switch. Delete the files. |
+| Log file, one for each run | `harness-dispatch-<user id or name>/` in the temporary folder | The raw output of the target. **It can hold private code.** | No switch for the file. `HARNESS_DISPATCH_LOG_DAYS` sets the age at which `hd` deletes it (default 7 days, `0` keeps all). |
 | Use record, one line for each run that started a program | `~/.harness-dispatch/usage.jsonl` | Time, target, model, effort, access, result, error code, exit code, duration, tokens, cost. No prompt, no answer, no path, no session id, no e-mail address. `model` is limited to a short id. | Set `HARNESS_DISPATCH_USAGE=off`. Delete the file to erase it. |
 | Result file | The path of `--out` | The result envelope, with the answer. | Do not pass `--out`. |
-| Temporary files of a run | `harness-dispatch/run-*` in the temporary folder | Files that an adapter needs. `hd` deletes them after the run. | Not applicable. |
+| Temporary files of a run | `run-*` in the log folder | Files that an adapter needs. `hd` deletes them after the run. | Not applicable. |
+
+**The log folder.** `hd` makes it with mode 0700 on POSIX, and it closes a folder with a looser mode. If a file, a link or a folder of another user has the name, `hd` makes a new folder with a random name. On Windows the mode has no effect. The access rules of your temporary folder protect the logs.
+**The cleanup.** At each `run`, `hd` deletes files in this one folder only. It deletes a file only when it is a regular file, its name is exactly the name of an `hd` log (`<target>-<time>-<random>.log`), and its time is older than the limit. It does not follow a link. It does not touch a folder, another file, or anything outside the folder. A failure of the cleanup never fails the run.
 
 `HARNESS_DISPATCH_USAGE_FILE` moves the use record. The details are in [usage](usage.md#the-use-record). The target program also keeps its own history.
 
@@ -72,9 +75,15 @@ Do not put secrets in a prompt. The target keeps its own session history.
 
 ## What the skill never does
 
-- It never passes a bypass flag: not `--dangerously-skip-permissions`, not `--dangerously-bypass-approvals-and-sandbox`, not `bypassPermissions`. Version 0.2.3 has no option that removes all permission checks.
+- It never passes a bypass flag: not `--dangerously-skip-permissions`, not `--dangerously-bypass-approvals-and-sandbox`, not `bypassPermissions`. The skill has no option that removes all permission checks.
 - It never uses a shell. It starts each target with an argument list and an absolute path.
 - It never fixes a model id in code. `--model` goes to the target unchanged.
 - It never signs in for you. If a target is not signed in, `hd` reports it.
-- It never lets a dispatched agent dispatch again, unless you raise `HARNESS_DISPATCH_MAX_DEPTH`.
+- It does not let a dispatched agent dispatch again by default (see below).
 - It never installs itself. You run the installer ([install](install.md)).
+
+## The depth guard
+
+The guard is one environment variable, `HARNESS_DISPATCH_DEPTH`. `hd` adds 1 to it for each target that it starts, and it refuses a `run` when the value reaches `HARNESS_DISPATCH_MAX_DEPTH` (default 1).
+The guard stops an accident: two harnesses that dispatch to each other in a loop. It does not stop an intention. A dispatched agent can unset the variable or raise the maximum in its own shell, and then dispatch again. The skill has no other check.
+Treat the guard as a safety net for mistakes, not as a security limit. A real limit is the access mode (`--access read`) and the permissions that you set in each target.
