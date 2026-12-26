@@ -1,0 +1,180 @@
+{
+  "schema": 1,
+  "task": "Fix the open items of release 0.4.0, as release 0.4.1",
+  "created": "2026-12-26",
+  "repository": true,
+  "integration_branch": "claude/open-items",
+  "panel": [
+    {
+      "field": "process control on Windows and POSIX",
+      "risk": "a kill that looks finished leaves a process that spends quota",
+      "split": "process runner, signals and the race in one piece, on the class for intermittent failures",
+      "proof": "the race test under full CPU load on Windows, and a signal test on Linux"
+    },
+    {
+      "field": "Node command line tools",
+      "risk": "parallel doctor changes the order or the exit code",
+      "split": "doctor, logs and installer in one piece with their own tests",
+      "proof": "a test that fails when the probes run in series; order test"
+    },
+    {
+      "field": "test engineering",
+      "risk": "a longer timeout hides the race and does not remove it",
+      "split": "none: the author of the fix must also show the old failure under load",
+      "proof": "many runs under load, before and after"
+    },
+    {
+      "field": "release engineering",
+      "risk": "a release that nobody but the author read",
+      "split": "acceptance apart from the authors, one class above",
+      "proof": "review report with mutations"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "doctor probes the targets in parallel"
+    },
+    {
+      "id": "R2",
+      "text": "no log stays when the private folder cannot be made or is taken"
+    },
+    {
+      "id": "R3",
+      "text": "--check reports an extra file in an installed copy"
+    },
+    {
+      "id": "R4",
+      "text": "the missing tests of finding F9"
+    },
+    {
+      "id": "R5",
+      "text": "the cap after a run that changed files: live proof, fixture, test, documents"
+    },
+    {
+      "id": "R6",
+      "text": "POSIX behaviour run on Linux, D6 corrected and D7 proved"
+    },
+    {
+      "id": "R7",
+      "text": "the race of exec.test.mjs removed, and proved under load"
+    },
+    {
+      "id": "R8",
+      "text": "acceptance by a class above the authors, then release"
+    }
+  ],
+  "pieces": [
+    {
+      "needs": [],
+      "uses": [],
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "running",
+      "restarts": 0,
+      "id": "S1",
+      "title": "doctor, logs, --check, missing tests, cap test",
+      "row": 2,
+      "class": "sonnet",
+      "model": "claude-sonnet-5-6",
+      "effort": "medium",
+      "covers": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5"
+      ],
+      "writes": [
+        "src/dispatch/index.mjs",
+        "src/dispatch/logs.mjs",
+        "scripts/install-skill.mjs",
+        "test/dispatch/logs.test.mjs",
+        "test/dispatch/probe-slow.test.mjs",
+        "test/dispatch/installer.test.mjs",
+        "test/dispatch/cost-and-usage.test.mjs",
+        "test/dispatch/cache-tokens.test.mjs",
+        "docs/usage.md",
+        "docs/install.md",
+        "docs/troubleshooting.md"
+      ],
+      "oracle": "node --test test/dispatch/logs.test.mjs test/dispatch/probe-slow.test.mjs test/dispatch/installer.test.mjs test/dispatch/cost-and-usage.test.mjs test/dispatch/cache-tokens.test.mjs test/dispatch/cli.test.mjs test/dispatch/dispatch.test.mjs test/docs.test.mjs",
+      "savepoints": [
+        "the failing tests",
+        "the oracle passes"
+      ],
+      "branch": "claude/open-s1",
+      "turns": 30
+    },
+    {
+      "needs": [],
+      "uses": [],
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "running",
+      "restarts": 0,
+      "id": "S2",
+      "title": "Process runner: the race, the signals (D6), POSIX proof",
+      "row": 3,
+      "class": "opus",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "covers": [
+        "R6",
+        "R7"
+      ],
+      "writes": [
+        "src/util/exec.mjs",
+        "bin/harness-dispatch.mjs",
+        "src/dispatch/cli.mjs",
+        "test/dispatch/exec.test.mjs",
+        "test/dispatch/signals.test.mjs",
+        "docs/safety.md",
+        "docs/design/harness-dispatch-contract.md"
+      ],
+      "oracle": "node --test test/dispatch/exec.test.mjs test/dispatch/signals.test.mjs test/dispatch/cli.test.mjs test/docs.test.mjs, on Windows and on Linux",
+      "savepoints": [
+        "the race reproduced and explained",
+        "the oracle passes on both systems"
+      ],
+      "branch": "claude/open-s2",
+      "turns": 30
+    },
+    {
+      "needs": [
+        "S1",
+        "S2"
+      ],
+      "uses": [],
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "todo",
+      "restarts": 0,
+      "id": "S3",
+      "title": "Acceptance of the joined work",
+      "row": 4,
+      "class": "fable",
+      "model": "claude-fable-5-2",
+      "effort": "xhigh",
+      "covers": [
+        "R8"
+      ],
+      "writes": [
+        "docs/dispatch/2026-12-26-acceptance-open-items.md"
+      ],
+      "oracle": "npm test && npm run check:bundles",
+      "savepoints": [
+        "the acceptance report"
+      ],
+      "branch": "claude/open-s3",
+      "turns": 18
+    }
+  ],
+  "reports": {
+    "interval_minutes": 15,
+    "timer": false
+  }
+}
