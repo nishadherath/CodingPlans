@@ -1,0 +1,247 @@
+{
+  "schema": 1,
+  "task": "Close the test gaps and the known limits of 0.4.1, as release 0.5.0",
+  "created": "2026-12-27",
+  "repository": true,
+  "integration_branch": "claude/limits",
+  "panel": [
+    {
+      "field": "process control on Windows and POSIX",
+      "risk": "a stop that hits a program of the user, or a clean report while a helper runs on",
+      "split": "runner, stop order and the new result field in one piece",
+      "proof": "a target that starts a process every 15 ms leaves none after the stop"
+    },
+    {
+      "field": "agent security",
+      "risk": "a read run that can write or send data after a vendor update",
+      "split": "live proofs and the read flags apart from the runner",
+      "proof": "a forced write leaves no file on today's versions; the web tool is absent"
+    },
+    {
+      "field": "release and portability",
+      "risk": "the first macOS run finds faults after the tag",
+      "split": "the CI workflow early, on a temporary branch",
+      "proof": "a green run on macOS, Linux and Windows before the merge"
+    },
+    {
+      "field": "independent review",
+      "risk": "the author's blind spots, and three older parts that no other session read",
+      "split": "acceptance apart from the authors, one class above",
+      "proof": "a report with mutations that the tests catch"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "F7: tests for the 45 second limit, a slow taskkill beside the other way, and a policy that forbids Add-Type"
+    },
+    {
+      "id": "R2",
+      "text": "A helper that starts while the stop works does not stay (Windows)"
+    },
+    {
+      "id": "R3",
+      "text": "A finished target with a helper that holds its output gives its real result soon, not timeout"
+    },
+    {
+      "id": "R4",
+      "text": "The JSON result says when a helper can still run"
+    },
+    {
+      "id": "R5",
+      "text": "F8: two user names never share one log folder name"
+    },
+    {
+      "id": "R6",
+      "text": "The default installer run says how to install into a shared folder that does not exist"
+    },
+    {
+      "id": "R7",
+      "text": "macOS is tested"
+    },
+    {
+      "id": "R8",
+      "text": "The mappings are proved live for the target versions of today"
+    },
+    {
+      "id": "R9",
+      "text": "The Codex built-in web tool is off in read runs, or the limit is proved to stay"
+    },
+    {
+      "id": "R10",
+      "text": "Antigravity read runs: MCP and browser tools tested"
+    },
+    {
+      "id": "R11",
+      "text": "Review gaps: Codex read hardening, user documents, installer change of H6"
+    },
+    {
+      "id": "R12",
+      "text": "Each limit that stays is named as intended or as open, with its reason"
+    }
+  ],
+  "pieces": [
+    {
+      "id": "P1",
+      "title": "Process stop on Windows, the end of a finished target, the result field",
+      "row": 3,
+      "class": "opus",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "covers": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R12"
+      ],
+      "needs": [],
+      "writes": [
+        "src/util/exec.mjs",
+        "src/util/windows-tree.mjs",
+        "src/dispatch/index.mjs",
+        "src/dispatch/envelope.mjs",
+        "test/dispatch/exec.test.mjs",
+        "test/dispatch/signals.test.mjs",
+        "test/dispatch/dispatch.test.mjs",
+        "test/dispatch/core.test.mjs",
+        "test/dispatch/helpers.mjs",
+        "docs/safety.md",
+        "docs/usage.md",
+        "docs/troubleshooting.md",
+        "docs/design/harness-dispatch-contract.md",
+        "skill/harness-dispatch/SKILL.md"
+      ],
+      "uses": [],
+      "oracle": "node --test test/dispatch/exec.test.mjs test/dispatch/signals.test.mjs test/dispatch/dispatch.test.mjs test/dispatch/core.test.mjs test/dispatch/skill.test.mjs test/docs.test.mjs",
+      "savepoints": [
+        "the failing tests",
+        "the oracle passes on Windows",
+        "the oracle passes on Linux"
+      ],
+      "branch": "claude/limits-p1",
+      "turns": 45,
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "running",
+      "restarts": 0
+    },
+    {
+      "id": "P2",
+      "title": "Log folder name, installer hint, test workflow",
+      "row": 2,
+      "class": "sonnet",
+      "model": "claude-sonnet-5-6",
+      "effort": "high",
+      "covers": [
+        "R5",
+        "R6",
+        "R7"
+      ],
+      "needs": [],
+      "writes": [
+        "src/dispatch/logs.mjs",
+        "test/dispatch/logs.test.mjs",
+        "scripts/install-skill.mjs",
+        "test/dispatch/installer.test.mjs",
+        "docs/install.md",
+        ".github/workflows/test.yml"
+      ],
+      "uses": [],
+      "oracle": "node --test test/dispatch/logs.test.mjs test/dispatch/installer.test.mjs test/docs.test.mjs",
+      "savepoints": [
+        "the failing tests",
+        "the oracle passes and the workflow file is there"
+      ],
+      "branch": "claude/limits-p2",
+      "turns": 25,
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "running",
+      "restarts": 0
+    },
+    {
+      "id": "P3",
+      "title": "Live proofs on today's versions, Codex web tool, Antigravity tools",
+      "row": 3,
+      "class": "opus",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "covers": [
+        "R8",
+        "R9",
+        "R10"
+      ],
+      "needs": [],
+      "writes": [
+        "src/dispatch/harnesses/**",
+        "test/dispatch/adapters.test.mjs",
+        "test/dispatch/codex-read-hardening.test.mjs",
+        "test/fixtures/**",
+        "docs/handoffs/2026-12-27-live-proofs.md"
+      ],
+      "uses": [],
+      "oracle": "node --test test/dispatch/adapters.test.mjs test/dispatch/codex-read-hardening.test.mjs test/docs.test.mjs, and the evidence table",
+      "savepoints": [
+        "the free checks",
+        "the evidence table after the live runs",
+        "the oracle passes"
+      ],
+      "branch": "claude/limits-p3",
+      "turns": 30,
+      "outward": [
+        "at most 16 live dispatches to the three targets"
+      ],
+      "approval": "The operator approved up to 16 short live dispatches on 2026-12-27, on the cheapest model of each target, in an empty temporary folder",
+      "reason": null,
+      "state": "running",
+      "restarts": 0
+    },
+    {
+      "id": "P4",
+      "title": "Acceptance of the joined work, and the three review gaps",
+      "row": 4,
+      "class": "fable",
+      "model": "claude-fable-5-2",
+      "effort": "high",
+      "covers": [
+        "R11",
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R8",
+        "R9",
+        "R12"
+      ],
+      "needs": [
+        "P1",
+        "P2",
+        "P3"
+      ],
+      "writes": [
+        "docs/dispatch/2026-12-27-acceptance-limits.md"
+      ],
+      "uses": [],
+      "oracle": "npm run test:quiet && npm run check:bundles",
+      "savepoints": [
+        "the first findings in the report",
+        "the full acceptance report"
+      ],
+      "branch": "claude/limits-p4",
+      "turns": 40,
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "todo",
+      "restarts": 0
+    }
+  ],
+  "reports": {
+    "interval_minutes": 15,
+    "timer": false
+  }
+}
