@@ -113,7 +113,7 @@
       "outward": [],
       "approval": null,
       "reason": null,
-      "state": "running",
+      "state": "done",
       "restarts": 0,
       "id": "S2",
       "title": "Process runner: the race, the signals (D6), POSIX proof",
