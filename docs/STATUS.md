@@ -85,7 +85,7 @@ The user document for these limits is [safety.md](safety.md).
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after approval.
 - Live runs were made on Windows 11 only. The test suite passes on Linux too (Kali in WSL2, Node 22.23.0, 2026-12-26), with fake targets. macOS is not tested.
-- A helper process of a target can keep running in three cases: it starts while `taskkill` works, `hd` is killed on Windows, or it makes its own session on POSIX. See [safety.md](safety.md#when-hd-stops-before-the-target).
+- A helper process of a target can keep running in some cases, for example: it starts while `taskkill` works, its parent ended before the stop, `hd` is killed on Windows, or it makes its own session on POSIX. See [safety.md](safety.md#when-hd-stops-before-the-target).
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service. The skill selects the newest `codex` program that it finds.
 - OpenCode finds the skill in two folders and writes one warning about the duplicate name.
 - The default installer run skips the shared folder when `~/.agents` does not exist. Name a harness with `--target` in that case.
@@ -108,7 +108,7 @@ None of this work is approved. The analysis of 2026-12-06 proposes an order for 
 | Stage O5, part 3: new cheap dispatch targets (Cline, ZCode) | The proof method of stage P3 of the analysis, and the operator's approval of P5 |
 | The prompt audit findings A6, A8, A9 and A10 of the results report (repeated persona lines, a critic line with no test, ASD-STE100 for chat, one example model id). The operator chose on 2026-12-26: A7 removed, A9 kept, A6 and A8 left. | None. Decided. |
 | A target process that starts while `taskkill` works can keep running (Windows) | A Windows job object needs native code or a helper program. No runtime dependency is allowed now. |
-| Findings F7 (part) and F8 of the acceptance of 0.4.1 ([report](dispatch/2026-12-26-acceptance-open-items.md)): no test for the 45 second limit of the stop on Windows; two Windows user names such as `a-b` and `a_b` share one log folder name when they share one `TEMP` | A later fix |
+| Findings F7 (part) and F8 of the acceptance of 0.4.1 ([report](dispatch/2026-12-26-acceptance-open-items.md)): no test for the 45 second limit of the stop on Windows, for a slow `taskkill` beside the second way, or for a policy that forbids `Add-Type`; two Windows user names such as `a-b` and `a_b` share one log folder name when they share one `TEMP` | A later fix |
 | When a target ends and a helper holds its output, `hd` waits for the full `--timeout` and reports `timeout` for a finished task (finding F2 of the same report, the part that stays) | A design choice: how long to wait after the end of the target |
 | Stages P0 (decisions A to D of the analysis), P2 to P5 | The operator: approval of each stage and each decision |
 | The legacy Cline provider repair | Deferred. The defect list is in [analysis/2026-11-20-project-assessment.md](analysis/2026-11-20-project-assessment.md), section 4. The analysis of 2026-12-06 proposes to move the tool out of `main` (decision B). |

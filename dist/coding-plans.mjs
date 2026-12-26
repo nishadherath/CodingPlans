@@ -70,11 +70,14 @@ const DONE = 42;
 /**
  * The PowerShell program. Exit code DONE: a snapshot shows no process of the tree.
  *
- * Windows uses process ids again. Two checks keep other programs safe:
- *   - the root must have started while `execute` started it;
- *   - each other process must have started after the root. This is tested before
- *     its children are searched, because Windows keeps the id of a parent that is
- *     gone, and an old program can so point to the id of the root.
+ * Windows uses process ids again. Three rules keep other programs safe:
+ *   - The root must have started while `execute` started it. Exit code 3: another
+ *     program has its id now.
+ *   - Each other process must have started after its parent. Windows keeps the id
+ *     of a parent that is gone, so an old program can point to an id that a new
+ *     process of the tree has now.
+ *   - The program holds a handle of each process from the check to its own end.
+ *     Windows does not use an id again while a handle is open.
  * The program takes a new snapshot after each round, so it also finds a process
  * that the tree started in the meantime.
  */
@@ -83,25 +86,38 @@ $root = ${"$"}{root}
 $from = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{from}).LocalDateTime.AddSeconds(-1)
 $to = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{to}).LocalDateTime.AddSeconds(1)
 Add-Type -Namespace Hd -Name Snapshot -MemberDefinition '${SNAPSHOT}'
-function Get-Own($id) {
-	try { $process = [Diagnostics.Process]::GetProcessById($id); if ($process.StartTime -ge $from) { return $process } } catch { }
+function Open-Held($id) {
+	try { $process = [Diagnostics.Process]::GetProcessById($id); $null = $process.Handle; $null = $process.StartTime; return $process } catch { }
 }
-$first = Get-Own $root
-if ($first -and $first.StartTime -gt $to) { exit 3 }
-$tree = @{ $root = $true }
-for ($round = 0; $round -lt 20; $round++) {
+$held = @{}
+$start = @{ $root = $from }
+$first = Open-Held $root
+if ($first) {
+	if ($first.StartTime -lt $from -or $first.StartTime -gt $to) { exit 3 }
+	$held[$root] = $first
+	$start[$root] = $first.StartTime
+} else {
+	Start-Sleep -Milliseconds 100
+	$there = $true
+	try { $null = [Diagnostics.Process]::GetProcessById($root) } catch { $there = $false }
+	if ($there) { exit 3 }
+}
+for ($round = 0; $round -lt 50; $round++) {
 	$pairs = [Hd.Snapshot]::Pairs()
-	$found = @{}
 	do {
 		$more = $false
 		for ($i = 0; $i -lt $pairs.Length; $i += 2) {
 			$id = $pairs[$i]
-			if ($found.ContainsKey($id) -or -not ($id -eq $root -or $tree.ContainsKey($pairs[$i + 1]))) { continue }
-			$found[$id] = Get-Own $id
-			if ($found[$id]) { $tree[$id] = $true; $more = $true }
+			$parent = $pairs[$i + 1]
+			if ($start.ContainsKey($id) -or -not $start.ContainsKey($parent)) { continue }
+			$process = Open-Held $id
+			if (-not $process -or $process.StartTime -lt $start[$parent]) { continue }
+			$held[$id] = $process
+			$start[$id] = $process.StartTime
+			$more = $true
 		}
 	} while ($more)
-	$left = @($found.Values | Where-Object { $_ })
+	$left = @($held.Values | Where-Object { -not $_.HasExited })
 	if ($left.Count -eq 0) { exit ${DONE} }
 	foreach ($process in $left) { try { $process.Kill() } catch { } }
 	Start-Sleep -Milliseconds 100
@@ -268,6 +284,9 @@ function stopWindowsTree(child, { env, started, taskkill, fallback }) {
 			clearTimeout(limit);
 			resolve();
 		};
+		const stopHelpers = () => {
+			for (const helper of helpers) if (helper.exitCode === null) helper.kill();
+		};
 		const beginSecond = () => {
 			const start = second;
 			second = null;
@@ -282,8 +301,7 @@ function stopWindowsTree(child, { env, started, taskkill, fallback }) {
 				ended = true;
 				open -= 1;
 				if (stopped) {
-					// A slow taskkill must not use the process id later: it can be another program by then.
-					for (const helper of helpers) if (helper.exitCode === null) helper.kill();
+					stopHelpers();
 					settle();
 					return;
 				}
@@ -306,10 +324,11 @@ function stopWindowsTree(child, { env, started, taskkill, fallback }) {
 		};
 
 		const alone = setTimeout(beginSecond, TASKKILL_ALONE_MS);
-		// Rule 2 applies to the helpers also. At the limit, taskkill works on alone, and
-		// PowerShell until `hd` ends. Do not stop the direct child here: both need it.
+		// At the limit, stop both ways: a later taskkill could use a process id that
+		// another program has by then. Stop the direct child at least.
 		const limit = setTimeout(() => {
-			for (const helper of helpers) helper.unref();
+			stopHelpers();
+			fallback();
 			settle();
 		}, KILL_LIMIT_MS);
 		begin({ command: taskkill, args: ["/PID", String(child.pid), "/T", "/F"] });

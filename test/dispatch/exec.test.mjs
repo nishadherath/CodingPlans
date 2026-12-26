@@ -66,9 +66,12 @@ test("execute reports a missing program in spawnError and does not reject", asyn
 
 const LIMIT_MS = 987_654;
 
+/** The longest wait for the two Node programs of a tree. On a very loaded machine one start needed more than 60 seconds. */
+const START_LIMIT_MS = 150_000;
+
 /**
  * Program text: a child that starts a grandchild. Each writes its process id,
- * and each ends by itself after three minutes, so nothing stays for ever.
+ * and each ends by itself after five minutes, so nothing stays for ever.
  *
  * On Windows, Node puts a Node parent and its normal children in one
  * kill-on-close job, so a normal grandchild dies with its parent and proves
@@ -77,7 +80,7 @@ const LIMIT_MS = 987_654;
  * process group of the child, and a signal to the group reaches it.
  */
 function treeProgram(dir) {
-	const live = (name) => `require('fs').writeFileSync(${JSON.stringify(join(dir, `${name}.pid`))}, String(process.pid)); setTimeout(() => {}, 180000);`;
+	const live = (name) => `require('fs').writeFileSync(${JSON.stringify(join(dir, `${name}.pid`))}, String(process.pid)); setTimeout(() => {}, 300000);`;
 	return `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(live("grandchild"))}], { stdio: 'ignore', detached: ${process.platform === "win32"} }); ${live("child")}`;
 }
 
@@ -102,16 +105,14 @@ function treeFolder(t) {
 
 /**
  * Wait until the processes are gone. This is usually immediate. The limit only
- * bounds a failure, and it is shorter than the life of the test programs. It is
- * long because `execute` gives up its wait for a very slow taskkill, which then
- * ends the tree alone.
+ * bounds a failure, and it is shorter than the life of the test programs.
  */
 async function assertGone(pids) {
 	await waitFor(() => !pids.some(alive));
 	assert.deepEqual(pids.filter(alive), [], "a process is still running: the tree was not killed");
 }
 
-test("execute: a timeout stops the whole process tree", { timeout: 170_000 }, async (t) => {
+test("execute: a timeout stops the whole process tree", { timeout: 280_000 }, async (t) => {
 	const dir = treeFolder(t);
 	const realSetTimeout = globalThis.setTimeout;
 	let fireLimit;
@@ -122,7 +123,7 @@ test("execute: a timeout stops the whole process tree", { timeout: 170_000 }, as
 	} finally {
 		globalThis.setTimeout = realSetTimeout;
 	}
-	assert.ok(await waitFor(() => readPid(dir, "child") && readPid(dir, "grandchild")), "the grandchild must have started");
+	assert.ok(await waitFor(() => readPid(dir, "child") && readPid(dir, "grandchild"), START_LIMIT_MS), "the grandchild must have started");
 	const pids = [readPid(dir, "child"), readPid(dir, "grandchild")];
 	assert.deepEqual(pids.map(alive), [true, true]);
 
@@ -134,7 +135,7 @@ test("execute: a timeout stops the whole process tree", { timeout: 170_000 }, as
 // `hd` ends as soon as it has the result. On Windows a taskkill that still works
 // then ends with it (the job of Node), and the grandchild runs on. With a grace
 // of 1 ms the pipes give no extra time, so `execute` itself must wait.
-test("execute: the tree is stopped when the caller ends at once after a timeout", { timeout: 170_000 }, async (t) => {
+test("execute: the tree is stopped when the caller ends at once after a timeout", { timeout: 280_000 }, async (t) => {
 	const dir = treeFolder(t);
 	const caller = `
 		import { readFileSync } from "node:fs";
@@ -154,14 +155,14 @@ test("execute: the tree is stopped when the caller ends at once after a timeout"
 });
 
 // On a very loaded machine taskkill ends with "ERROR: Call cancelled" and stops nothing.
-const windowsOnly = { skip: process.platform === "win32" ? false : "taskkill and the snapshot are Windows rules", timeout: 170_000 };
+const windowsOnly = { skip: process.platform === "win32" ? false : "taskkill and the snapshot are Windows rules", timeout: 280_000 };
 
 /** Start the tree of `treeProgram` and wait until both processes run. */
 async function startTree(dir) {
 	const from = Date.now();
 	const child = spawn(node, ["-e", treeProgram(dir)], { stdio: "ignore" });
 	const started = { from, to: Date.now() };
-	assert.ok(await waitFor(() => readPid(dir, "child") && readPid(dir, "grandchild")), "the grandchild must have started");
+	assert.ok(await waitFor(() => readPid(dir, "child") && readPid(dir, "grandchild"), START_LIMIT_MS), "the grandchild must have started");
 	return { child, started, pids: [readPid(dir, "child"), readPid(dir, "grandchild")] };
 }
 
@@ -182,9 +183,26 @@ test("the snapshot way never stops a process that started at another time", wind
 		const { command, args, env } = snapshotStop(child.pid, { from: started.from + shift, to: started.to + shift });
 		return (await execute(command, args, { timeoutMs: 120_000, env })).code;
 	}));
-	// 3: the root started too late. 42: nothing of this tree is there, so nothing is left to stop.
-	assert.deepEqual(codes, [3, 42]);
+	assert.deepEqual(codes, [3, 3]);
 	assert.deepEqual(pids.map(alive), [true, true]);
+});
+
+// Windows keeps the id of a parent that is gone. When a new process of the tree gets
+// that id, an older program looks like its child. The test puts such a pair in the list.
+test("the snapshot way spares a program that is older than its parent id", windowsOnly, async (t) => {
+	const old = spawn(node, ["-e", "setTimeout(() => {}, 300000)"], { stdio: "ignore" });
+	t.after(() => old.kill());
+	const { child, started, pids } = await startTree(treeFolder(t));
+	const { snapshotStop } = await import("../../src/util/windows-tree.mjs");
+	const { command, args, env, done } = snapshotStop(child.pid, started);
+	const program = args.pop();
+	const list = "[Hd.Snapshot]::Pairs()";
+	assert.equal(program.split(list).length, 2);
+	args.push(program.replace(list, () => `${list} + @(${old.pid}, ${child.pid})`));
+	const result = await execute(command, args, { timeoutMs: 200_000, env });
+	assert.equal(result.code, done, result.stderr);
+	await assertGone(pids);
+	assert.equal(alive(old.pid), true);
 });
 
 // Windows gives the id of an ended process to a new program. A stop by that id would hit the wrong one.

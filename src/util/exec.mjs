@@ -136,6 +136,9 @@ function stopWindowsTree(child, { env, started, taskkill, fallback }) {
 			clearTimeout(limit);
 			resolve();
 		};
+		const stopHelpers = () => {
+			for (const helper of helpers) if (helper.exitCode === null) helper.kill();
+		};
 		const beginSecond = () => {
 			const start = second;
 			second = null;
@@ -150,8 +153,7 @@ function stopWindowsTree(child, { env, started, taskkill, fallback }) {
 				ended = true;
 				open -= 1;
 				if (stopped) {
-					// A slow taskkill must not use the process id later: it can be another program by then.
-					for (const helper of helpers) if (helper.exitCode === null) helper.kill();
+					stopHelpers();
 					settle();
 					return;
 				}
@@ -174,10 +176,11 @@ function stopWindowsTree(child, { env, started, taskkill, fallback }) {
 		};
 
 		const alone = setTimeout(beginSecond, TASKKILL_ALONE_MS);
-		// Rule 2 applies to the helpers also. At the limit, taskkill works on alone, and
-		// PowerShell until `hd` ends. Do not stop the direct child here: both need it.
+		// At the limit, stop both ways: a later taskkill could use a process id that
+		// another program has by then. Stop the direct child at least.
 		const limit = setTimeout(() => {
-			for (const helper of helpers) helper.unref();
+			stopHelpers();
+			fallback();
 			settle();
 		}, KILL_LIMIT_MS);
 		begin({ command: taskkill, args: ["/PID", String(child.pid), "/T", "/F"] });
