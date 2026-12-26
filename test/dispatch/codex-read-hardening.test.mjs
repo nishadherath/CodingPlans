@@ -7,6 +7,8 @@
 // tool and no MCP server tool. The server list comes from `codex mcp list
 // --json` (no model call). A read run with unknown servers is not a read run,
 // so a failed list stops the run.
+// Evidence with Codex 0.179.0 (2026-12-27): only `web_search="disabled"` removes the
+// built-in web tool from the model request.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -76,6 +78,8 @@ test("codex read: the servers are listed first, and each enabled one is switched
 			assert.ok(args.includes(flag), flag);
 			assert.equal(args[args.indexOf(flag) - 1], "-c");
 		}
+		const web = args.indexOf('web_search="disabled"');
+		assert.ok(web > 0 && args[web - 1] === "-c", "the web tool is off");
 		assert.ok(!args.some((arg) => arg.includes("off_one")), "a server that is already off gets no override");
 	} finally {
 		box.cleanup();
@@ -91,6 +95,7 @@ test("codex read: no servers means no override, and a resume is hardened too", a
 		const args = exec.calls[1].args;
 		assert.deepEqual(args.slice(0, 2), ["exec", "resume"]);
 		assert.ok(args.includes("--disable") && !args.some((arg) => arg.startsWith("mcp_servers")));
+		assert.ok(args.includes('web_search="disabled"'), "a resumed read run has no web tool");
 	} finally {
 		box.cleanup();
 	}
@@ -121,14 +126,14 @@ for (const [name, list] of [
 	});
 }
 
-test("codex write: no list call, no disable flags, no server overrides", async () => {
+test("codex write: no list call, no disable flags, no server overrides, no web override", async () => {
 	const box = tempDir();
 	try {
 		const exec = codexExec();
 		const envelope = await runCodex(box, { access: "write" }, exec);
 		assert.equal(envelope.ok, true);
 		assert.equal(exec.calls.length, 1);
-		assert.doesNotMatch(exec.calls[0].args.join(" "), /--disable|mcp_servers/);
+		assert.doesNotMatch(exec.calls[0].args.join(" "), /--disable|mcp_servers|web_search/);
 	} finally {
 		box.cleanup();
 	}

@@ -32,9 +32,17 @@ const SANDBOX = { read: "read-only", write: "workspace-write" };
 // commands and file writes only. Plugins, connected apps, computer-use, browser
 // features, hooks and the MCP servers of the user config give the agent tools
 // that act outside the sandbox. With these features off and every enabled server
-// switched off, a read run saw none of those tools. The built-in web tool stays.
+// switched off, a read run saw none of those tools.
 // A write run keeps the plugins and the servers of the user.
 const READ_OFF_FEATURES = ["plugins", "apps", "computer_use", "browser_use", "browser_use_external", "in_app_browser", "hooks"];
+// The built-in web tool (`web__run`) could send data out in a URL, and no sandbox
+// covers it. Evidence with Codex 0.179.0, 2026-12-27:
+//  - Live: without this key the agent opened https://example.com. With it,
+//    `ALL_TOOLS` had no `web__run`, also on `exec resume` and in a sub-agent.
+//  - Request capture with a local stand-in server: "live", "cached", "indexed" and
+//    no value keep the tool, and so does `tools.web_search=false`. The
+//    `web_search_*` feature flags are deprecated. So this key is the switch.
+const READ_WEB_OFF = 'web_search="disabled"';
 // The servers are listed with plugins and apps off, as in the real run: those two
 // features add servers (for example the computer-use server) that the run never sees.
 const LIST_ARGS = ["mcp", "list", "--json", "--disable", "plugins", "--disable", "apps"];
@@ -112,6 +120,7 @@ const adapter = {
 		args.push("-c", `approval_policy="never"`);
 		if (reading) {
 			for (const feature of READ_OFF_FEATURES) args.push("--disable", feature);
+			args.push("-c", READ_WEB_OFF);
 			for (const name of ctx.mcpServers) args.push("-c", `mcp_servers.${tomlKey(name)}.enabled=false`);
 		}
 		if (request.schema) args.push("--output-schema", request.schema.path);
