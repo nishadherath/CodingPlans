@@ -66,9 +66,9 @@ A shell that started before you installed Antigravity may not have `agy` on `PAT
 ## The log file
 
 `log_file` in the envelope is the path of the raw output. The file is in the temporary folder of the operating system, in `harness-dispatch-<user>/`, and is named `<target>-<time>-<random>.log`.
-The first line holds the raw exit code of the target, the signal, and whether the run timed out. The file can hold private code. A hyphen in the user name becomes `_` in the folder name.
+The first line holds the raw exit code of the target, the signal, and whether the run timed out. The file can hold private code. In the folder name, `<user>` is the user id on POSIX and the user name on Windows. A name with a character other than A-Z, a-z, 0-9 and dot, or with more than 64 characters, is cleaned and cut, and gets `_` and 12 characters of its hash.
 When a file, a link or a folder of another user has the folder name, `hd` uses a new folder `harness-dispatch-<user>-XXXXXX` for each run.
 At each run, `hd` deletes the files with the name of an `hd` log that are older than 7 days, in your folder and in those new folders. It removes a new folder when it is empty and older than 7 days. `HARNESS_DISPATCH_LOG_DAYS` changes the days, and `0` turns the cleanup off.
-The old folder `harness-dispatch/` of earlier versions is not cleaned: delete it by hand.
+The old folder `harness-dispatch/` of earlier versions is not cleaned: delete it by hand. Version 0.5.0 changed the folder name for a user name with an unusual character, so delete the earlier folder of such a user too.
 `log_file` is `null` when the log could not be written, or when `hd` stopped before it started the target.
 The message "hd cannot make a private log folder" means that the temporary folder is not usable. Correct `TEMP` (Windows) or `TMPDIR` (POSIX), and run the command again.

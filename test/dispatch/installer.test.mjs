@@ -210,6 +210,13 @@ test("a skipped folder names the command that installs there, and the command wo
 test("the install command repeats --home only when the run had it; --uninstall names no command", () => {
 	// The text is tested as a function: a test never runs the installer without --home.
 	assert.equal(installCommand("agents", undefined), "node scripts/install-skill.mjs --target agents --apply");
+	const root = process.cwd();
+	try {
+		process.chdir("docs");
+		assert.equal(installCommand("agents", undefined), "node ../scripts/install-skill.mjs --target agents --apply", "the path is right for the folder of the caller");
+	} finally {
+		process.chdir(root);
+	}
 	const home = tempHome();
 	try {
 		assert.equal(installCommand("codex", home), `node scripts/install-skill.mjs --target codex --apply --home "${home}"`);

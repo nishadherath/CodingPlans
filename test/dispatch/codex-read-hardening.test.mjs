@@ -102,7 +102,7 @@ test("codex read: no servers means no override, and a resume is hardened too", a
 });
 
 for (const [name, list] of [
-	["a failed list call", makeResult({ code: 1, stderr: "boom" })],
+	["a failed list call", makeResult({ code: 1, stdout: "[]", stderr: "boom" })],
 	["a list that is not JSON", makeResult({ stdout: "No MCP servers configured." })],
 	["a list that is not an array", makeResult({ stdout: '{"servers":[]}' })],
 	["a server without a name", makeResult({ stdout: '[{"enabled":true}]' })],
@@ -125,6 +125,24 @@ for (const [name, list] of [
 		}
 	});
 }
+
+// Codex 0.179.0 splits the key of `-c` at a dot, also inside quotes, so the override does nothing good.
+test("codex read: a server with a dot in its name stops the run with a clear message, unless it is off", async () => {
+	const box = tempDir();
+	try {
+		const list = (enabled) => codexExec({ list: makeResult({ stdout: JSON.stringify([{ name: "my.server", enabled }]) }) });
+		const refused = list(true);
+		const envelope = await runCodex(box, {}, refused);
+		assert.equal(envelope.error.code, "target-error");
+		assert.match(envelope.error.message, /"my\.server" has a dot in its name/);
+		assert.equal(refused.calls.length, 1, "only the list call ran");
+		const off = list(false);
+		await runCodex(box, {}, off);
+		assert.equal(off.calls.length, 2, "a server that is off needs no override");
+	} finally {
+		box.cleanup();
+	}
+});
 
 test("codex write: no list call, no disable flags, no server overrides, no web override", async () => {
 	const box = tempDir();

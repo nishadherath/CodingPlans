@@ -93,7 +93,12 @@ const adapter = {
 			if (typeof server?.name !== "string" || server.name === "") {
 				throw new DispatchError("target-error", `${UNLISTED} A server in the list has no name.`);
 			}
-			if (server.enabled !== false) mcpServers.push(server.name);
+			if (server.enabled === false) continue;
+			// Codex 0.179.0 splits the key of `-c` at each dot, also inside quotes (2026-12-27).
+			if (server.name.includes(".")) {
+				throw new DispatchError("target-error", `The read run did not start: the MCP server "${server.name}" has a dot in its name, and Codex cannot switch off such a server for one run. Give it a name without a dot in the Codex settings.`);
+			}
+			mcpServers.push(server.name);
 		}
 		return { mcpServers };
 	},

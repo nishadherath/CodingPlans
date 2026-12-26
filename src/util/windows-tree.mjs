@@ -51,55 +51,86 @@ export const STILL_THERE = 4;
  * The PowerShell program. Exit code DONE: a snapshot shows no process of the tree.
  * Exit code 1 is an error of PowerShell itself, for example a policy.
  *
- * Windows uses process ids again. Three rules keep other programs safe:
+ * Windows uses process ids again. Four rules keep other programs safe:
  *   - The root must have started while `execute` started it. Else the exit code is
  *     FOREIGN_ID.
  *   - Each other process must have started after its parent. Windows keeps the id
  *     of a parent that is gone, so an old program can point to an id that a new
- *     process of the tree has now.
+ *     process of the tree has now. When the root is already gone, its children must
+ *     have started before the program saw that. Later, the id can have a new owner.
+ *   - A process can end between the snapshot and the open, and its id can get a new
+ *     owner. So a second snapshot, after the open, must not show another parent.
  *   - The program holds a handle of each process from the check to its own end.
  *     Windows does not use an id again while a handle is open.
  * The program takes a new snapshot after each round, so it also finds a process
  * that the tree started in the meantime.
+ *
+ * The times are UTC: in the hour after the end of daylight saving time, a local
+ * time makes a child older than its parent.
+ *
+ * A child that this user cannot open is not stopped. When it stays in the list for
+ * ten rounds, the exit code is STILL_THERE. One round is not enough: a process that
+ * ends just now is in the list and cannot be opened. PowerShell gives `$null`, and no
+ * error, for the handle of such a process. So `Open-Held` compares with `$null`.
  */
 const PROGRAM = `$ErrorActionPreference = 'Stop'
 $root = ${"$"}{root}
-$from = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{from}).LocalDateTime.AddSeconds(-1)
-$to = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{to}).LocalDateTime.AddSeconds(1)
+$from = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{from}).UtcDateTime.AddSeconds(-1)
+$to = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{to}).UtcDateTime.AddSeconds(1)
 Add-Type -Namespace Hd -Name Snapshot -MemberDefinition '${SNAPSHOT}'
 function Open-Held($id) {
-	try { $process = [Diagnostics.Process]::GetProcessById($id); $null = $process.Handle; $null = $process.StartTime; return $process } catch { }
+	try { $process = [Diagnostics.Process]::GetProcessById($id); if ($null -ne $process.Handle -and $null -ne $process.StartTime) { return $process } } catch { }
 }
+function Get-Start($process) { return $process.StartTime.ToUniversalTime() }
 $held = @{}
 $start = @{ $root = $from }
+$rootEnd = [DateTime]::MaxValue
+$blockedRounds = 0
 $first = Open-Held $root
 if ($first) {
-	if ($first.StartTime -lt $from -or $first.StartTime -gt $to) { exit ${FOREIGN_ID} }
+	if ((Get-Start $first) -lt $from -or (Get-Start $first) -gt $to) { exit ${FOREIGN_ID} }
 	$held[$root] = $first
-	$start[$root] = $first.StartTime
+	$start[$root] = Get-Start $first
 } else {
 	Start-Sleep -Milliseconds 100
 	$there = $true
 	try { $null = [Diagnostics.Process]::GetProcessById($root) } catch { $there = $false }
 	if ($there) { exit ${FOREIGN_ID} }
+	$rootEnd = [DateTime]::UtcNow
 }
 for ($round = 0; $round -lt 50; $round++) {
 	$pairs = [Hd.Snapshot]::Pairs()
 	do {
 		$more = $false
+		$blocked = 0
+		$opened = @{}
 		for ($i = 0; $i -lt $pairs.Length; $i += 2) {
 			$id = $pairs[$i]
 			$parent = $pairs[$i + 1]
 			if ($start.ContainsKey($id) -or -not $start.ContainsKey($parent)) { continue }
 			$process = Open-Held $id
-			if (-not $process -or $process.StartTime -lt $start[$parent]) { continue }
-			$held[$id] = $process
-			$start[$id] = $process.StartTime
+			if (-not $process) { $blocked++; continue }
+			$began = Get-Start $process
+			if ($began -lt $start[$parent] -or ($parent -eq $root -and $began -gt $rootEnd)) { continue }
+			$opened[$id] = @($process, $parent, $began)
+		}
+		if ($opened.Count -eq 0) { continue }
+		$pairs = [Hd.Snapshot]::Pairs()
+		for ($i = 0; $i -lt $pairs.Length; $i += 2) {
+			$id = $pairs[$i]
+			if ($opened.ContainsKey($id) -and $opened[$id][1] -ne $pairs[$i + 1]) { $opened.Remove($id) }
+		}
+		foreach ($id in $opened.Keys) {
+			$held[$id] = $opened[$id][0]
+			$start[$id] = $opened[$id][2]
 			$more = $true
 		}
 	} while ($more)
 	$left = @($held.Values | Where-Object { -not $_.HasExited })
-	if ($left.Count -eq 0) { exit ${DONE} }
+	if ($left.Count -eq 0) {
+		if ($blocked -eq 0) { exit ${DONE} }
+		if (++$blockedRounds -ge 10) { exit ${STILL_THERE} }
+	}
 	foreach ($process in $left) { try { $process.Kill() } catch { } }
 	Start-Sleep -Milliseconds 100
 }

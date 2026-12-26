@@ -191,7 +191,7 @@ async function runTask(request, deps, run) {
 			return fail("not-startable", `${adapter.name} could not be started (${result.spawnError.code ?? "spawn error"}).`, after);
 		}
 		if (result.timedOut) {
-			return fail("timeout", `${adapter.name} did not finish within ${request.timeoutSec} seconds. hd stopped it.${helperMayRun ? " A helper process of the target can still run (helper_may_run). See docs/safety.md." : ""}`, after);
+			return fail("timeout", `${adapter.name} did not finish within ${request.timeoutSec} seconds. hd stopped it.${result.code === 0 ? " It ended by itself during the stop, so its output in the log file can be complete." : ""}${helperMayRun ? " A helper process of the target can still run (helper_may_run). See docs/safety.md." : ""}`, after);
 		}
 
 		let parsed;

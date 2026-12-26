@@ -1,6 +1,6 @@
 # Safety
 
-This document states what `read` and `write` access mean for each target, as the live runs of 2026-11-20 prove it, and where the proof ends.
+This document states what `read` and `write` access mean for each target, as the live runs of 2026-12-27 prove it, and where the proof ends.
 Back to the [README](../README.md). See also [usage](usage.md) and [troubleshooting](troubleshooting.md).
 
 ## Why access needs care
@@ -47,24 +47,24 @@ Live runs created a file on each target in write mode.
 ## Known limits
 
 - Antigravity and Claude Code read runs keep the web search. A hostile prompt could put data in a search text.
-- Antigravity read runs: no live call reached the two rules for page fetches and URLs. The tools `schedule` and `swarm` stay in the list and were not called.
+- Antigravity read runs: no live call reached the two rules for page fetches and URLs. The tools `schedule`, `swarm`, `list_resources` and `read_resource` stay in the list and were not called. `schedule` can make a repeating job. Nothing shows if such a job has the deny rules of the run.
 - Codex read runs keep the image generation tool. It was not tested.
 - Antigravity starts the MCP servers of a plugin in `.agents/plugins/` of the working folder, also in a read run (seen with 1.6.4). The deny rules refuse the calls. Nothing shows that they stop the start. Do not use a folder that you do not trust as `--cwd`.
 - Antigravity does not report a call that a deny rule refused: `denied_actions` is then empty.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after your approval. The target then has the access that `--access` gives. The Codex sandbox does not limit it.
-- Codex read runs fail closed. `hd` lists the MCP servers first, with no model call. If the list fails, the run does not start.
+- Codex read runs fail closed. `hd` lists the MCP servers first, with no model call. If the list fails, the run does not start. It also does not start when an MCP server that is on has a dot in its name: Codex cannot switch off such a server for one run.
 - The live runs were made on Windows 11 only. On Linux and macOS, the tests ran with fake targets on 2026-12-27 (Kali Linux in WSL2, and GitHub machines with Ubuntu, macOS on Apple silicon and macOS on Intel). No live run was made there.
 - Two POSIX defects are corrected and proved on that Linux system. D6: when a signal stops `hd`, the target stops too (see the next section). D7: `hd` refuses a log folder of another user. A folder of a real second user id was refused, and the new folder had mode 0700.
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service for the models that were tried. `hd` selects the newest `codex` program that it finds, including the one inside Codex Desktop.
-- The log file holds the raw output of the target and can hold private code. It is in a folder for your user in the temporary folder. `hd` deletes logs that are older than 7 days (see below). On Windows the mode of the folder has no effect: only the access rules of your temporary folder protect it.
+- The log file holds the raw output of the target and can hold private code. It is in a folder for your user in the temporary folder. On Windows, a local and a domain account with the same name have the same folder name, so do not share one temporary folder between them. `hd` deletes logs that are older than 7 days (see below). On Windows the mode of the folder has no effect: only the access rules of your temporary folder protect it.
 
 ## When `hd` stops before the target
 
 **A timeout.** `hd` stops the target and its helper processes, and then it gives the result.
 
 - On Windows, `hd` uses the PowerShell that is part of Windows. It reads the process list, stops the tree, and looks again until no process of the tree is left. So it also stops a helper that starts while the stop works. A test on 2026-12-27 proved it with a target that started a process every 15 ms. The stop needed 1.8 to 2.7 seconds with all processors busy.
-- This way never stops a program of yours that has a reused process id. It stops a process only when that process started after its parent in the tree of the target, and it holds each process open until the end, so that Windows cannot use the id again.
+- Windows gives the id of an ended process to a new program. So this way stops a process only when it started after its parent in the tree of the target, and when a second process list, made while `hd` holds the process open, still shows the same parent. A changed clock can make this check wrong.
 - `taskkill` is the fallback. It starts when PowerShell fails (for example, a policy forbids the command), and also when PowerShell needs more than 5 seconds. It does not start when the target has ended, or when its process id belongs to another program. `taskkill` works with process ids only, so `hd` cannot check each process that it stops.
 - `hd` waits for at most 45 seconds. Then it ends both ways and stops only the target.
 - On POSIX, `hd` sends SIGKILL to the process group of the target.
@@ -96,6 +96,7 @@ When the value is `true`, look at the processes of your machine before you start
 | The caller sends SIGKILL to `hd` (POSIX). The target itself keeps running, uses quota and can write files. The temporary files of the run stay. | Cannot be closed in `hd` | No program can handle SIGKILL. Send SIGTERM first. |
 | The caller stops `hd`, and the target is a native program (Windows). | Open | Only a job object can stop these helpers, and it needs native code. `hd` has no native code and no dependency. |
 | PowerShell is forbidden or slow, and `taskkill` does the work (Windows). | Open | `taskkill` makes its process list one time and does not see a later helper. It also reads the list from WMI, and on a very loaded machine WMI cancels that after about 30 seconds (measured on 2026-12-26). |
+| Your user cannot open the helper, for example because it runs with another account (Windows). `helper_may_run` is `true`. | Open | `hd` has only the rights of your user. |
 | Both ways need more than 45 seconds, or the clock of the machine changed during the run (Windows). | Open | A longer wait would pass the time limit of the caller. The start time is the only proof that a process id is still the same program. |
 
 ## What `hd` writes to disk

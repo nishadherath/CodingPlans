@@ -15,7 +15,7 @@
 
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const SKILL_NAME = "harness-dispatch";
@@ -107,10 +107,11 @@ const exists = (path) => {
 /**
  * The command that installs the folder of one target.
  * A `--home` of this run is part of it: without it, the command would write to
- * the real home folder.
+ * the real home folder. The path of this script is for the folder of the caller.
  */
 export function installCommand(id, home) {
-	return `node scripts/install-skill.mjs --target ${id} --apply${home === undefined ? "" : ` --home "${resolve(home)}"`}`;
+	const path = relative(process.cwd(), fileURLToPath(import.meta.url)).replaceAll("\\", "/");
+	return `node ${path.includes(" ") ? `"${path}"` : path} --target ${id} --apply${home === undefined ? "" : ` --home "${resolve(home)}"`}`;
 }
 
 /**

@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -368,6 +368,10 @@ test("the snapshot way never stops a process that started at another time", wind
 	assert.deepEqual(pids.map(alive), [true, true]);
 });
 
+const LIST = "[Hd.Snapshot]::Pairs()";
+/** Program text: the process list, with `parent` as the parent of `pid`. */
+const listWith = (pid, parent) => `(& { param($p) for ($j = 0; $j -lt $p.Length; $j += 2) { if ($p[$j] -eq ${pid}) { $p[$j + 1] = ${parent} } }; , $p } (${LIST}))`;
+
 // Windows keeps the id of a parent that is gone. When a new process of the tree gets
 // that id, an older program looks like its child. The test puts such a pair in the list.
 test("the snapshot way spares a program that is older than its parent id", windowsOnly, async (t) => {
@@ -376,13 +380,104 @@ test("the snapshot way spares a program that is older than its parent id", windo
 	const { child, started, pids } = await startTree(treeFolder(t));
 	const { command, args, env, done } = snapshotStop(child.pid, started);
 	const program = args.pop();
-	const list = "[Hd.Snapshot]::Pairs()";
-	assert.equal(program.split(list).length, 2);
-	args.push(program.replace(list, () => `${list} + @(${old.pid}, ${child.pid})`));
+	assert.equal(program.split(LIST).length, 3, "one list to find processes, and one to check them");
+	args.push(program.replaceAll(LIST, () => listWith(old.pid, child.pid)));
 	const result = await execute(command, args, { timeoutMs: 200_000, env });
 	assert.equal(result.code, done, result.stderr);
 	await assertGone(pids);
 	assert.equal(alive(old.pid), true);
+});
+
+/** Start a program of "the user" that is younger than the tree, and run the snapshot way with a changed text. */
+async function snapshotWithYoung(t, root, started, change) {
+	const young = spawn(node, ["-e", "setTimeout(() => {}, 300000)"], { stdio: "ignore" });
+	t.after(() => young.kill());
+	const { command, args, env } = snapshotStop(root, started);
+	const program = args.pop();
+	const changed = change(program, young.pid);
+	assert.notEqual(changed, program);
+	const result = await execute(command, [...args, changed], { timeoutMs: 200_000, env });
+	return { code: result.code, stderr: result.stderr, young };
+}
+
+// A process of the tree ends after the first list, and a new program gets its id. The first list
+// then says "child of the tree" about a program of the user. The second list knows the truth.
+test("the snapshot way spares a program that got the id of a tree process after the list", windowsOnly, async (t) => {
+	const { child, started, pids } = await startTree(treeFolder(t));
+	const { code, stderr, young } = await snapshotWithYoung(t, child.pid, started, (program, pid) => program.replace(LIST, () => listWith(pid, child.pid)));
+	assert.equal(code, 42, stderr);
+	await assertGone(pids);
+	assert.equal(alive(young.pid), true);
+});
+
+// The root is gone, so its id can have a new owner with children of its own.
+test("the snapshot way spares a child of a later owner of the root id", windowsOnly, async (t) => {
+	const from = Date.now();
+	const root = spawn(node, ["-e", ""], { stdio: "ignore" });
+	const started = { from, to: Date.now() };
+	await new Promise((resolve) => root.on("close", resolve));
+	const { code, stderr, young } = await snapshotWithYoung(t, root.pid, started, (program, pid) =>
+		program.replaceAll(LIST, () => listWith(pid, root.pid)).replace("$rootEnd = [DateTime]::UtcNow", () => "$rootEnd = $from"));
+	assert.equal(code, 42, stderr);
+	assert.equal(alive(young.pid), true);
+});
+
+// Process 4 is the Windows kernel. It always runs, and nobody can open it for a stop.
+test("the snapshot way does not confirm a stop when a listed child cannot be opened", windowsOnly, async (t) => {
+	const { child, started, pids } = await startTree(treeFolder(t));
+	const { code, stderr } = await snapshotWithYoung(t, child.pid, started, (program) => program.replaceAll(LIST, () => listWith(4, child.pid)));
+	assert.equal(code, 4, stderr);
+	await assertGone(pids);
+});
+
+test("the snapshot way takes a root that exists and cannot be opened as another program", windowsOnly, async () => {
+	const now = Date.now();
+	const { command, args, env } = snapshotStop(4, { from: now, to: now });
+	assert.equal((await execute(command, args, { timeoutMs: 200_000, env })).code, 3);
+});
+
+test("execute reports helperMayRun when no way of Windows can stop the tree", windowsOnly, async (t) => {
+	const dir = treeFolder(t);
+	const { pending, fire } = holdTimer(LIMIT_MS, () => execute(node, ["-e", treeProgram(dir)], { timeoutMs: LIMIT_MS, killTree: true }));
+	assert.ok(await waitFor(() => readPid(dir, "grandchild") && readPid(dir, "child"), START_LIMIT_MS));
+	const real = process.env.SystemRoot;
+	t.after(() => (process.env.SystemRoot = real));
+	// Neither PowerShell nor taskkill is in this folder.
+	process.env.SystemRoot = join(dir, "no-windows");
+	fire();
+	const result = await pending;
+	assert.deepEqual([result.timedOut, result.helperMayRun], [true, true]);
+	assert.equal(alive(readPid(dir, "grandchild")), true, "the note is true: a helper runs on");
+});
+
+// The target ends by itself just after the time limit. Its output closes at once, but the stop still works.
+test("execute gives no result before the stop of the tree is done", windowsOnly, async (t) => {
+	const dir = treeFolder(t);
+	const go = join(dir, "go");
+	const program = `${treeProgram(dir)} setInterval(() => { if (require('fs').existsSync(${JSON.stringify(go)})) process.exit(0); }, 10);`;
+	const { pending, fire } = holdTimer(LIMIT_MS, () => execute(node, ["-e", program], { timeoutMs: LIMIT_MS, killTree: true }));
+	assert.ok(await waitFor(() => readPid(dir, "grandchild") && readPid(dir, "child"), START_LIMIT_MS));
+	fire();
+	writeFileSync(go, "");
+	const result = await pending;
+	assert.equal(alive(readPid(dir, "grandchild")), false, "the helper is gone when the result comes");
+	assert.deepEqual([result.timedOut, result.helperMayRun], [true, false]);
+});
+
+test("killTree on POSIX confirms only a group that got the signal or is empty", async (t) => {
+	const realKill = process.kill;
+	t.after(() => (process.kill = realKill));
+	const stop = (group, code) => {
+		process.kill = () => {
+			if (code) throw Object.assign(new Error(code), { code });
+			return true;
+		};
+		return killTree({ pid: 999_999, exitCode: null, signalCode: null, kill() {} }, { platform: "linux", group });
+	};
+	assert.equal(await stop(true), true);
+	assert.equal(await stop(true, "ESRCH"), true, "the group is empty");
+	assert.equal(await stop(true, "EPERM"), false);
+	assert.equal(await stop(false), false, "only the direct child got the signal");
 });
 
 // Windows gives the id of an ended process to a new program. A stop by that id would hit the wrong one.

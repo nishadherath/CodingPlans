@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 
 import { main, parseArgs } from "../../src/dispatch/cli.mjs";
+import { execute } from "../../src/util/exec.mjs";
 import { fixture, makeResult, repoRoot } from "./helpers.mjs";
 
 const isWindows = process.platform === "win32";
@@ -196,3 +197,20 @@ for (const script of ["bin/harness-dispatch.mjs", "skill/harness-dispatch/script
 		assert.match(result.stdout, /harness-dispatch/);
 	});
 }
+
+// On Windows, an input pipe that a helper of the target holds keeps a Node process alive (2026-12-27).
+// The interval stands for that pipe: something that never ends.
+test("the script ends when its result is written, also when something keeps the event loop alive", { timeout: 120_000 }, async () => {
+	const program = `
+		const { runScript } = await import(${JSON.stringify(new URL("../../src/dispatch/cli.mjs", import.meta.url).href)});
+		setInterval(() => {}, 1000);
+		process.argv.splice(1, Infinity, "hd", "run", "--to", "nobody");
+		process.stdout.write("x".repeat(1_000_000) + "\\n");
+		await runScript();`;
+	const result = await execute(process.execPath, ["--input-type=module", "-e", program], { timeoutMs: 60_000 });
+	assert.equal(result.timedOut, false);
+	assert.equal(result.code, 2);
+	const [filler, line] = result.stdout.split("\n");
+	assert.equal(filler.length, 1_000_000, "all output is written before the end");
+	assert.equal(JSON.parse(line).error.code, "usage");
+});

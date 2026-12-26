@@ -79,6 +79,8 @@ Claude Code reported a total cost of about 0.05 USD for its six runs. The other 
 | Resume, tokens | Antigravity 1.6.4 | `gemini-4-hydrogen-low` | 5 | Parsed | envelope | PASS |
 | Write mode | Antigravity 1.6.4 | `gemini-4-hydrogen-low` | 6 | `proof.txt` holds `WRITTEN` | folder | PASS |
 
+Three rows are not a proof of the exact released arguments (finding F11 of the [acceptance](../dispatch/2026-12-27-acceptance-limits.md)): the resume (run 8) and "0 servers" (run 9) of Claude Code used the mapping without `--tools`, and run 3 of Antigravity used `agy` directly with one more rule, which 1.6.4 ignores.
+
 ## Codex: which setting works (free check, no model)
 
 A local stand-in server took the place of the model service and recorded the request. No credential was sent. The full read hardening was on. The model was `gpt-5.6-luna`.

@@ -122,8 +122,31 @@ test("helper_may_run comes from the runner, for a success, a timeout and a failu
 		const unsure = await run({ ...timedOut, helperMayRun: true });
 		assert.equal(unsure.helper_may_run, true);
 		assert.match(unsure.error.message, /helper_may_run.*docs\/safety\.md/);
+		assert.doesNotMatch(unsure.error.message, /ended by itself/);
+		const late = await run({ ...answer, code: 0, timedOut: true });
+		assert.equal(late.error.code, "timeout");
+		assert.match(late.error.message, /ended by itself during the stop, so its output in the log file can be complete/);
 	} finally {
 		box.cleanup();
+	}
+});
+
+// Two Codex programs on PATH: `hd` asks each for its version before the run.
+test("helper_may_run also covers the version probe", async () => {
+	const box = sandbox();
+	const other = sandbox(["codex"]);
+	try {
+		const exec = fakeExec((command, args) => {
+			if (args.includes("--version")) return makeResult({ stdout: "codex-cli 1.2.3", helperMayRun: true });
+			return makeResult({ stdout: args.includes("mcp") ? "[]" : fixture("codex", "synthetic-events.jsonl") });
+		});
+		const env = { ...box.env, PATH: [box.dir, other.dir].join(delimiter) };
+		const envelope = await dispatch(makeRequest({ to: "codex", cwd: box.dir }), { env, exec, tmpRoot: box.tmpRoot });
+		assert.ok(exec.calls.some((call) => call.args.includes("--version")), "a probe ran");
+		assert.deepEqual([envelope.ok, envelope.helper_may_run], [true, true]);
+	} finally {
+		box.cleanup();
+		other.cleanup();
 	}
 });
 

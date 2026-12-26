@@ -99,7 +99,7 @@ The full list of commands, flags, error codes and exit codes is in [docs/usage.m
 
 ## Targets and callers
 
-Proof state on 2026-11-20 and 2026-11-21. All live runs were on Windows 11.
+Proof state on 2026-12-27 for the targets (Claude Code 2.1.354, Codex 0.179.0, Antigravity 1.6.4) and on 2026-11-21 for the callers. All live runs were on Windows 11.
 
 | Role | Harness | State |
 |---|---|---|

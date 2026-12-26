@@ -132,6 +132,9 @@ export function killTree(child, options = {}) {
 		killDirect(child);
 		return Promise.resolve(false);
 	}
+	// The group can live longer than its leader, so an ended child is no reason to stop here.
+	// While the group has a member, the system does not use its id again. An empty group whose
+	// id has a new owner is possible, but only after all process ids were used one time.
 	try {
 		process.kill(-child.pid, "SIGKILL");
 		return Promise.resolve(true);

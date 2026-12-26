@@ -159,6 +159,19 @@ export function main(argv, io) {
 	return io ? runCommand(argv, io) : withStopSignals(() => runCommand(argv, {}));
 }
 
+/**
+ * The entry point of the script: run `main`, then end the process.
+ *
+ * Why not only `process.exitCode`: on Windows, a helper of the target can hold the
+ * input pipe that the target did not read. Node then keeps this process alive until
+ * the helper ends, and the caller waits although it has the result (2026-12-27).
+ * The two empty writes end after all earlier output is written.
+ */
+export async function runScript() {
+	const code = await main(process.argv.slice(2));
+	process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));
+}
+
 /** Run one command with the given streams and effects. */
 async function runCommand(argv, io) {
 	const stdout = io.stdout ?? process.stdout;
