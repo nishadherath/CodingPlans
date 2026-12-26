@@ -18,7 +18,6 @@
 //     The same rule applies when a signal stops the caller: `withStopSignals`.
 
 import { spawn } from "node:child_process";
-import { constants } from "node:os";
 import { join } from "node:path";
 
 /**
@@ -28,8 +27,13 @@ import { join } from "node:path";
  */
 const KILL_LIMIT_MS = 30_000;
 
-/** The signals that a caller, a terminal or a service manager sends to end a program. */
-const STOP_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"];
+/**
+ * The signals that a caller, a terminal or a service manager sends to end a
+ * program, with their POSIX numbers. The numbers are not read from `node:os`:
+ * the bundle has one scope for built-in modules, and `constants` of `node:fs`
+ * is there already.
+ */
+const STOP_SIGNALS = { SIGTERM: 15, SIGINT: 2, SIGHUP: 1 };
 
 /** After a stop signal: the longest wait for the output pipes, and for the whole end. */
 const STOP_GRACE_MS = 1000;
@@ -283,13 +287,13 @@ export async function withStopSignals(task) {
 	let received = null;
 
 	const removeHandlers = () => {
-		for (const name of STOP_SIGNALS) process.off(name, onSignal);
+		for (const name of Object.keys(STOP_SIGNALS)) process.off(name, onSignal);
 	};
 	const end = () => {
 		removeHandlers();
 		process.kill(process.pid, received);
 		// The kernel does not apply the default action to process 1 of a container.
-		process.exit(128 + constants.signals[received]);
+		process.exit(128 + STOP_SIGNALS[received]);
 	};
 	function onSignal(name) {
 		if (received) return;
@@ -300,7 +304,7 @@ export async function withStopSignals(task) {
 		setTimeout(end, STOP_LIMIT_MS);
 	}
 
-	for (const name of STOP_SIGNALS) process.on(name, onSignal);
+	for (const name of Object.keys(STOP_SIGNALS)) process.on(name, onSignal);
 	try {
 		return await task();
 	} finally {
