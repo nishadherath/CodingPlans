@@ -137,7 +137,7 @@ Environment variable `HARNESS_DISPATCH_<ID>_PATH` (for example `HARNESS_DISPATCH
 After each `run` that started a target program, `hd` appends one JSON line to `~/.harness-dispatch/usage.jsonl`.
 
 1. Fields: `ts`, `target`, `model`, `effort`, `access`, `ok`, `error` (code or `null`), `exit_code`, `duration_ms`, `usage`, `cost_usd`. The values are those of the envelope.
-2. No prompt, answer, file path, session id or e-mail address goes into the line.
+2. No prompt, answer, file path, session id or e-mail address goes into the line. `model` is stored only when it is a short id (`[other]` otherwise).
 3. `HARNESS_DISPATCH_USAGE_FILE` sets another path. `HARNESS_DISPATCH_USAGE=off` stops the record.
 4. The home folder comes from `USERPROFILE` or `HOME` of the environment. Without both, no line is written.
 5. A failure to write changes neither the envelope nor the exit code.

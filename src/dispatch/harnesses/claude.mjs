@@ -106,7 +106,7 @@ const adapter = {
 		if (object.subtype === "error_max_budget_usd") {
 			const cap = ctx?.request?.maxCostUsd;
 			const name = cap ? `the cost cap of ${cap} USD (--max-cost)` : "a cost cap";
-			return { ...failure("target-error", `Claude Code stopped at ${name}. The task is not complete.`), ...common };
+			return { ...failure("target-error", `Claude Code stopped at ${name}. The task can be incomplete. Files that it changed stay changed.`), ...common };
 		}
 
 		const answer = pickString(object.result);

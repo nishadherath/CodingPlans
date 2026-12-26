@@ -3,9 +3,10 @@
 // Why: the caller sees the usage of one run only. The record shows what
 // dispatch costs over time, by target and model (`hd usage`).
 //
-// Privacy: the record holds counts and settings only. It never holds prompt or
-// answer text, a file path, a session id or an account name. `entryFor` copies
-// named fields, so a new envelope field cannot reach the file by accident.
+// Privacy: the record holds counts and settings only. It holds no prompt or
+// answer text, no file path, no session id and no account name. `entryFor` copies
+// named fields, so a new envelope field cannot reach the file by accident. The
+// one free-text field is `model`, which comes from `--model`: `modelName` limits it.
 
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -27,14 +28,20 @@ export function usageFile(env) {
 	return home ? join(home, ".harness-dispatch", "usage.jsonl") : null;
 }
 
-const isOff = (env) => String(env.HARNESS_DISPATCH_USAGE ?? "").trim().toLowerCase() === "off";
+// Each usual way to say "no" turns the record off: a user who sets `0` means it.
+const isOff = (env) => ["off", "0", "false", "no"].includes(String(env.HARNESS_DISPATCH_USAGE ?? "").trim().toLowerCase());
+
+// A model id is a short token. Anything else (a path, a sentence, an id of a
+// session) came from a wrong `--model` value and must not reach the file.
+const MODEL_ID = /^[A-Za-z0-9][\w.:[\]-]{0,63}$/;
+const modelName = (model) => (model === null || model === undefined ? null : MODEL_ID.test(model) ? redact(model) : "[other]");
 
 /** The record line of one result envelope. */
 function entryFor(envelope, nowMs) {
 	return {
 		ts: new Date(nowMs).toISOString(),
 		target: envelope.harness,
-		model: envelope.model === null ? null : redact(envelope.model),
+		model: modelName(envelope.model),
 		effort: envelope.effort,
 		access: envelope.access,
 		ok: envelope.ok,

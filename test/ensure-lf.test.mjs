@@ -73,3 +73,12 @@ test("exits 0 on bad JSON, empty input and a missing path", () => {
 		assert.equal(r.status, 0, input);
 	}
 });
+
+test("isInside skips .git in any letter case, and keeps a file name that starts with two dots", async () => {
+	const { isInside } = await import("../scripts/ensure-lf.mjs");
+	const base = resolve(root, "x");
+	assert.equal(isInside(base, join(base, ".git", "config")), false);
+	assert.equal(isInside(base, join(base, ".GIT", "config")), false);
+	assert.equal(isInside(base, join(base, "..x.txt")), true);
+	assert.equal(isInside(base, resolve(base, "..", "y.txt")), false);
+});

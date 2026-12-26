@@ -56,11 +56,11 @@ A flag can be given one time only. `--flag=value` is accepted.
 
 ## The cost cap
 
-`--max-cost <usd>` sets the most that one run can spend. The value is a positive decimal number, for example `0.5`.
-`hd` passes it to Claude Code as `--max-budget-usd`.
+`--max-cost <usd>` asks Claude Code to stop when the run has spent this amount. The value is a positive decimal number, for example `0.5`.
+`hd` passes it to Claude Code as `--max-budget-usd`. The run can cost more than the cap, because Claude Code tests the cap between model calls. Do not use the cap as a hard limit.
 Codex and Antigravity have no such control. `--max-cost` with one of them is `usage` (exit 2), and no program starts.
 When Claude Code stops at the cap, `ok` is `false`, `error.code` is `target-error`, and the message names the cap.
-The task is not complete. Raise the cap, or make the task smaller.
+The task can be incomplete. With `--access write`, files that the run changed stay changed: look at them before you run the task again. Raise the cap, or make the task smaller.
 
 Proof: on 2026-12-26 a live run on Haiku 5.5 with `--max-cost 0.0001` stopped with the result type `error_max_budget_usd`. It had spent 0.0059598 USD.
 Claude Code tests the cap between model calls, so `cost_usd` can be more than the cap. Not proved: the cap with `--resume`, and the cap in write mode.
@@ -106,7 +106,7 @@ Each `run` prints the same fields, for a success and for a failure.
 | `text` | The final answer. |
 | `structured` | The parsed answer when you used `--schema`. Else `null`. |
 | `truncated` | `true` when `text` was cut at `--max-chars`. |
-| `usage` | `input_tokens`, `output_tokens`, `cache_read_tokens`, `reasoning_tokens`, `total_tokens`. A field that the target does not report is `null`. `hd` does not estimate. |
+| `usage` | `input_tokens`, `output_tokens`, `cache_read_tokens`, `reasoning_tokens`, `total_tokens`. A field that the target does not report is `null`. `hd` does not estimate. Claude Code writes tokens to its cache, and `hd` does not read that count. So `input_tokens` of a Claude run can be far below the real input. Use `cost_usd` to compare runs. |
 | `cost_usd` | The cost, only when the target reports it. Else `null`. |
 | `duration_ms` | Time of the run. |
 | `exit_code` | The exit code of `hd`. |
@@ -149,7 +149,8 @@ After each `run` that started a target program, `hd` adds one JSON line to a fil
 The file is `~/.harness-dispatch/usage.jsonl`.
 
 A line holds: `ts`, `target`, `model`, `effort`, `access`, `ok`, `error` (the error code or `null`), `exit_code`, `duration_ms`, `usage` and `cost_usd`.
-It holds no prompt, no answer, no file path, no session id and no e-mail address.
+It holds no prompt, no answer, no file path, no session id and no e-mail address. The one free-text field is `model`, the text of `--model`: a value that is not a short model id is stored as `[other]`.
+One model can appear in more than one total: a run that names `sonnet`, and a run that reports the full id, are counted apart.
 A run that started no program (bad usage, depth guard, target not available) adds no line.
 If `hd` cannot write the file, the result and the exit code do not change.
 
@@ -172,7 +173,7 @@ To turn the record off, or to move it, use the [environment variables](#environm
 | `HARNESS_DISPATCH_<ID>_PATH` | An absolute path to the program of a target, for example `HARNESS_DISPATCH_CODEX_PATH`. `<ID>` is the upper-case target id. It wins over the search. A relative path or a path with quotes gives `usage`. A path that does not exist gives `not-installed`. |
 | `HARNESS_DISPATCH_DEPTH` | The current depth. `hd` sets it for the target. Do not change it. |
 | `HARNESS_DISPATCH_MAX_DEPTH` | The maximum depth. Default 1. |
-| `HARNESS_DISPATCH_USAGE` | `off` stops the use record. |
+| `HARNESS_DISPATCH_USAGE` | `off`, `0`, `false` or `no` stops the use record. |
 | `HARNESS_DISPATCH_USAGE_FILE` | The path of the use record. Default `~/.harness-dispatch/usage.jsonl`. |
 
 Without the path variable, `hd` finds the program on `PATH` and in known folders. For `codex` it takes the highest version among all copies that it finds. `hd list` shows the one that it chose.

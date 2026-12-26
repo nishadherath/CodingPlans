@@ -58,7 +58,7 @@ Live runs created a file on each target in write mode.
 | What | Where | Content | How to turn it off |
 |---|---|---|---|
 | Log file, one for each run | `harness-dispatch/` in the temporary folder | The raw output of the target. **It can hold private code.** | No switch. Delete the files. |
-| Use record, one line for each run that started a program | `~/.harness-dispatch/usage.jsonl` | Time, target, model, effort, access, result, error code, exit code, duration, tokens, cost. No prompt, no answer, no path, no session id, no e-mail address. | Set `HARNESS_DISPATCH_USAGE=off`. Delete the file to erase it. |
+| Use record, one line for each run that started a program | `~/.harness-dispatch/usage.jsonl` | Time, target, model, effort, access, result, error code, exit code, duration, tokens, cost. No prompt, no answer, no path, no session id, no e-mail address. `model` is limited to a short id. | Set `HARNESS_DISPATCH_USAGE=off`. Delete the file to erase it. |
 | Result file | The path of `--out` | The result envelope, with the answer. | Do not pass `--out`. |
 | Temporary files of a run | `harness-dispatch/run-*` in the temporary folder | Files that an adapter needs. `hd` deletes them after the run. | Not applicable. |
 

@@ -8,10 +8,11 @@
 // Rule: this script never fails the edit. It exits with 0 on each problem and
 // writes the reason to stderr only. It has no dependencies.
 
-import { readFileSync, writeFileSync, realpathSync } from "node:fs";
+import { readFileSync, writeFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const MAX_BYTES = 20 * 1024 * 1024;
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Pull the edited path out of the hook JSON. Returns null when there is none. */
@@ -30,8 +31,10 @@ export function editedPath(json) {
 /** True when `path` is inside `dir` and not inside a `.git` folder. */
 export function isInside(dir, path) {
 	const rel = relative(dir, path);
-	if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return false;
-	return !rel.split(sep).includes(".git");
+	const parts = rel.split(sep);
+	if (rel === "" || parts[0] === ".." || isAbsolute(rel)) return false;
+	// Windows folds case, so `.GIT` is the same folder as `.git`.
+	return !parts.some((part) => part.toLowerCase() === ".git");
 }
 
 /**
@@ -50,6 +53,8 @@ export function ensureLf(json, base = root) {
 	}
 	// realpath of the base too: a symlinked temp folder would otherwise look outside.
 	if (!isInside(realpathSync(base), real)) return "outside project";
+	// A file of this size is not an edit of a tool, and a slow write can pass the hook limit.
+	if (statSync(real).size > MAX_BYTES) return "too large";
 	const bytes = readFileSync(real);
 	if (bytes.includes(0)) return "binary";
 	if (!bytes.includes(13)) return "unchanged";
