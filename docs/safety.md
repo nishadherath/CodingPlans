@@ -58,17 +58,40 @@ Live runs created a file on each target in write mode.
 
 **A timeout.** `hd` stops the target and its helper processes, and then it gives the result.
 
-- On Windows, `hd` uses `taskkill`. It needs about 1 second on an idle machine. On a very loaded machine it can fail after about 30 seconds and stop nothing ("Call cancelled", measured on 2026-12-26). So when `taskkill` fails or needs more than 3 seconds, `hd` also starts the PowerShell that is part of Windows. It reads the process list in a different way and stops the tree. It stops a process only when that process started after its parent in the tree of the target, so it does not stop an older program with a reused process id. `hd` waits for at most 45 seconds. Then it ends both ways and stops only the target. A helper can keep running in these cases: both ways need longer, a policy forbids the PowerShell command and `taskkill` fails, the parent of the helper ended before the stop, or the clock of the machine went back during the run. The JSON result does not say that a helper stayed.
-- If the target ended earlier and a helper still holds its output, `hd` waits for the full `--timeout` and reports `timeout`. On Windows it then does not stop that helper, because the process id of the target can belong to another program by then.
-- `taskkill` makes its process list first and kills some seconds later. A helper that starts in between can keep running. A test on 2026-12-26 proved it with a target that started a process every 15 ms.
+- On Windows, `hd` uses the PowerShell that is part of Windows. It reads the process list, stops the tree, and looks again until no process of the tree is left. So it also stops a helper that starts while the stop works. A test on 2026-12-27 proved it with a target that started a process every 15 ms. The stop needed 1.8 to 2.7 seconds with all processors busy.
+- This way never stops a program of yours that has a reused process id. It stops a process only when that process started after its parent in the tree of the target, and it holds each process open until the end, so that Windows cannot use the id again.
+- `taskkill` is the fallback. It starts when PowerShell fails (for example, a policy forbids the command), and also when PowerShell needs more than 5 seconds. It does not start when the target has ended, or when its process id belongs to another program. `taskkill` works with process ids only, so `hd` cannot check each process that it stops.
+- `hd` waits for at most 45 seconds. Then it ends both ways and stops only the target.
 - On POSIX, `hd` sends SIGKILL to the process group of the target.
+
+**The target ended, but a helper still holds its output.** The task is finished, so `hd` gives the real result. It waits until the output is silent for 5 seconds, and for at most 30 seconds in total. `hd` does not stop that helper: it can be a server that the task had to start. When `hd` has ended, nobody reads the output of the helper. A helper that writes to it then gets an error, and some programs stop because of that.
 
 **The caller stops `hd` on POSIX.** On SIGTERM, SIGINT and SIGHUP, `hd` sends SIGKILL to each running target and its helpers at once. Then it writes the log and the use record, and it deletes the temporary files of the run. After at most 2 seconds it ends with the same signal. A shell shows 128 + the signal number.
 
-- SIGKILL cannot be handled. If the caller sends SIGKILL to `hd`, the target keeps running, uses quota and can write files. The temporary files of the run stay. Send SIGTERM first.
-- A helper that makes its own session (`setsid`) is not in the process group. It keeps running after a timeout and after a signal.
-
 **The caller stops `hd` on Windows.** The target program stops with `hd`. A helper that a native target program started (for example a shell command) can keep running. The test of 2026-12-26 used `cmd.exe` as the target: its child process stayed. With a Node program as the target, the child process stopped too. To stop everything, stop the process tree of `hd` (`taskkill /T /F /PID <pid>`), or let `--timeout` end the run.
+
+### What `helper_may_run` says
+
+| Value | Meaning |
+|---|---|
+| `true` | `hd` cannot confirm that each helper that it knows about has stopped. Either something still held the output of the target when `hd` gave the result, or no way to stop the tree reported success after a timeout. |
+| `false` | The output of the target was closed. After a timeout, a way to stop the tree also reported success. |
+
+`false` does not prove that no helper runs. `hd` cannot see a helper that left the tree of the target and holds none of its output. After a target that ended by itself, `hd` does not look for helpers: it only sees the output. When `taskkill` did the stop alone, a helper that started during the stop can also stay.
+The value covers each start of the target program in the run, also a version probe and the server list of Codex.
+When the value is `true`, look at the processes of your machine before you start the same task again.
+
+### Helpers that can stay
+
+| Case | Status | Reason |
+|---|---|---|
+| The target finished, and its helper runs on. | Intended | The task can have the order to start a server. |
+| A helper made its own session (`setsid`, POSIX). | Intended | It looks the same as a service that you want. |
+| The parent of the helper ended before the helper was found (Windows). | Intended | The link to the target is gone. A guess could stop a program of yours. |
+| The caller sends SIGKILL to `hd` (POSIX). The target itself keeps running, uses quota and can write files. The temporary files of the run stay. | Cannot be closed in `hd` | No program can handle SIGKILL. Send SIGTERM first. |
+| The caller stops `hd`, and the target is a native program (Windows). | Open | Only a job object can stop these helpers, and it needs native code. `hd` has no native code and no dependency. |
+| PowerShell is forbidden or slow, and `taskkill` does the work (Windows). | Open | `taskkill` makes its process list one time and does not see a later helper. It also reads the list from WMI, and on a very loaded machine WMI cancels that after about 30 seconds (measured on 2026-12-26). |
+| Both ways need more than 45 seconds, or the clock of the machine changed during the run (Windows). | Open | A longer wait would pass the time limit of the caller. The start time is the only proof that a process id is still the same program. |
 
 ## What `hd` writes to disk
 

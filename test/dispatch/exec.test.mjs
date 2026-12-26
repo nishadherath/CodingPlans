@@ -266,9 +266,8 @@ test("Windows stop: after the success of taskkill, the snapshot way still gets t
 	// The snapshot way ends some time after taskkill, and it says that processes are left.
 	const done = JSON.stringify(join(dir, "taskkill.pid"));
 	const snapshot = fakeWay(dir, "snapshot", `setInterval(() => { if (fs.existsSync(${done})) setTimeout(() => process.exit(4), 300); }, 20)`, 42);
-	const { pending, fire } = holdTimer(LIMIT_MS, () => killTree(child, { ...options, snapshot, taskkill: taskkillEnds(dir, 0), aloneMs: 100, limitMs: LIMIT_MS }));
-	assert.equal(await pending, false, "the later and better knowledge wins");
-	assert.equal(typeof fire, "function");
+	// `aloneMs` is also the time that the snapshot way gets after a success of taskkill.
+	assert.equal(await killTree(child, { ...options, snapshot, taskkill: taskkillEnds(dir, 0), aloneMs: 5000 }), false, "the later and better knowledge wins");
 });
 
 test("Windows stop: the wait ends after 45 seconds, both ways are stopped, and the result is not confirmed", bounded, async (t) => {
@@ -314,12 +313,14 @@ test("killTree on Windows stops the tree with taskkill when the snapshot way is 
 	await assertGone(pids);
 });
 
-// taskkill makes one process list and kills later, so with taskkill first some of these processes stay.
-test("killTree on Windows leaves no helper of a target that starts a new one every 15 ms", windowsOnly, async (t) => {
+// taskkill makes one process list and kills later. With taskkill first, 25 to 31 of the long-lived
+// helpers stayed, and taskkill reported success (4 runs, 2026-12-27). A helper that ends by itself
+// during the stop makes taskkill report an error, so the mixed case takes another path.
+for (const [kind, seconds] of [["long-lived", "'60'"], ["short-lived and long-lived", "count % 2 ? '2' : '60'"]]) test(`killTree on Windows leaves no helper of a target that starts a new ${kind} one every 15 ms`, windowsOnly, async (t) => {
 	const dir = treeFolder(t);
 	// A copy of a small Windows program, with a name of its own: the name finds each process of
 	// this test and no other one. Each ends by itself, after 1 second or after 1 minute.
-	const name = `hd-burst-${process.pid}`;
+	const name = `hd-burst-${process.pid}-${seconds.length}`;
 	const program = join(dir, `${name}.exe`);
 	copyFileSync(join(process.env.SystemRoot, "System32", "PING.EXE"), program);
 	const list = () => {
@@ -333,7 +334,7 @@ test("killTree on Windows leaves no helper of a target that starts a new one eve
 	});
 	const burst = `let count = 0; const timer = setInterval(() => {
 		if (count === 300) return clearInterval(timer);
-		require('child_process').spawn(${JSON.stringify(program)}, ['-n', count % 2 ? '2' : '60', '127.0.0.1'], { stdio: 'ignore', detached: true });
+		require('child_process').spawn(${JSON.stringify(program)}, ['-n', ${seconds}, '127.0.0.1'], { stdio: 'ignore', detached: true });
 		if (++count === 5) require('fs').writeFileSync(${JSON.stringify(join(dir, "child.pid"))}, String(process.pid));
 	}, 15); setTimeout(() => {}, 200000);`;
 	const from = Date.now();
