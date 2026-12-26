@@ -292,7 +292,7 @@ export const PROBE_TIMEOUT_MS = 60_000;
 
 /**
  * The second try. 60 + 45 = 105 seconds, under the 120 seconds of a usual shell
- * tool of a caller. On a loaded machine the stop of each try adds up to 33
+ * tool of a caller. On a loaded machine the stop of each try adds up to 48
  * seconds, so the documents tell the caller to allow 240 seconds for `doctor`.
  */
 export const PROBE_RETRY_TIMEOUT_MS = 45_000;

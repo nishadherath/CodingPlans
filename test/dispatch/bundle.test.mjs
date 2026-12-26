@@ -3,6 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -15,8 +17,13 @@ test("the committed bundles are current (build-dist --check)", () => {
 	assert.equal(result.status, 0, `Run \`npm run build:dist\`. ${result.stderr}`);
 });
 
-test("bundle smoke test: `hd list` exits 0 and prints one valid JSON object", () => {
-	const result = spawnSync(process.execPath, [bundle, "list"], { encoding: "utf8", timeout: 120_000, input: "" });
+test("bundle smoke test: `hd list` exits 0 and prints one valid JSON object", (t) => {
+	// An empty home and PATH: the test must not start the real targets of this machine and wait for them.
+	const empty = mkdtempSync(join(tmpdir(), "hd-bundle-test-"));
+	t.after(() => rmSync(empty, { recursive: true, force: true }));
+	const env = { SystemRoot: process.env.SystemRoot, PATH: empty, HOME: empty, USERPROFILE: empty, LOCALAPPDATA: empty, APPDATA: empty, TEMP: empty, TMPDIR: empty };
+	if (!env.SystemRoot) delete env.SystemRoot;
+	const result = spawnSync(process.execPath, [bundle, "list"], { encoding: "utf8", timeout: 120_000, input: "", env });
 	assert.equal(result.status, 0, result.stderr);
 	const report = JSON.parse(result.stdout);
 	assert.equal(report.schema, "harness-dispatch/1");

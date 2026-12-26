@@ -62,7 +62,7 @@ Your shell tool stops a command at its own limit. In Claude Code the default is 
 Also use `--out <file>`, so that a long run leaves its result on disk. Note that `hd` writes that file at the end of the run.
 If the caller stops `hd`, the target stops too, but the work is lost and the plan quota is used. On POSIX this is true for SIGTERM, SIGINT and SIGHUP. SIGKILL cannot be handled: the target then keeps running. On Windows a helper process of the target (for example a shell command) can keep running. The details are in [safety](safety.md#when-hd-stops-before-the-target).
 `hd doctor` probes the targets in parallel. With a slow first start on a loaded machine it can need more than 200 seconds. Give it a shell limit of 240 seconds.
-After a timeout, `hd` needs about 1 second to stop the target, and at most about 33 seconds on a loaded machine. So `--timeout 540` stays below a shell limit of 600 seconds.
+After a timeout, `hd` needs about 1 second to stop the target, and at most about 48 seconds on a very loaded machine. So `--timeout 540` stays below a shell limit of 600 seconds.
 
 ## The cost cap
 

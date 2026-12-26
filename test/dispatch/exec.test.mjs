@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 
 import { execute, killTree, run } from "../../src/util/exec.mjs";
 
@@ -150,6 +151,40 @@ test("execute: the tree is stopped when the caller ends at once after a timeout"
 	const result = await execute(node, ["--input-type=module", "-e", caller], { timeoutMs: 90_000 });
 	assert.equal(result.stdout, "true", result.stderr);
 	await assertGone([readPid(dir, "child"), readPid(dir, "grandchild")]);
+});
+
+// On a very loaded machine taskkill ends with "ERROR: Call cancelled" and stops nothing.
+const windowsOnly = { skip: process.platform === "win32" ? false : "taskkill and the snapshot are Windows rules", timeout: 170_000 };
+
+/** Start the tree of `treeProgram` and wait until both processes run. */
+async function startTree(dir) {
+	const from = Date.now();
+	const child = spawn(node, ["-e", treeProgram(dir)], { stdio: "ignore" });
+	const started = { from, to: Date.now() };
+	assert.ok(await waitFor(() => readPid(dir, "child") && readPid(dir, "grandchild")), "the grandchild must have started");
+	return { child, started, pids: [readPid(dir, "child"), readPid(dir, "grandchild")] };
+}
+
+test("killTree on Windows stops the tree also when taskkill fails", windowsOnly, async (t) => {
+	const { child, started, pids } = await startTree(treeFolder(t));
+	// Node refuses the arguments of taskkill and ends with an error code.
+	await killTree(child, { started, taskkill: node });
+	await assertGone(pids);
+});
+
+test("the snapshot way never stops a process that started at another time", windowsOnly, async (t) => {
+	const { child, started, pids } = await startTree(treeFolder(t));
+	const { snapshotStop } = await import("../../src/util/windows-tree.mjs");
+	const hour = 3_600_000;
+	// The id of the child, with a start time one hour away: this is what a reused id looks like.
+	// Both at the same time: PowerShell can need more than a minute to start on a loaded machine.
+	const codes = await Promise.all([-hour, hour].map(async (shift) => {
+		const { command, args, env } = snapshotStop(child.pid, { from: started.from + shift, to: started.to + shift });
+		return (await execute(command, args, { timeoutMs: 120_000, env })).code;
+	}));
+	// 3: the root started too late. 42: nothing of this tree is there, so nothing is left to stop.
+	assert.deepEqual(codes, [3, 42]);
+	assert.deepEqual(pids.map(alive), [true, true]);
 });
 
 // Windows gives the id of an ended process to a new program. A stop by that id would hit the wrong one.

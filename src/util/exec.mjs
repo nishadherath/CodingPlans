@@ -20,12 +20,18 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 
+import { snapshotStop } from "./windows-tree.mjs";
+
 /**
- * The longest wait for taskkill. It takes 1 second on an idle machine and was
- * seen to take more than 30 at full CPU load. A longer wait could pass the
- * margin between `--timeout` and the time limit of the caller (docs/usage.md).
+ * The longest wait for the stop of a tree on Windows. It takes 1 second on an
+ * idle machine and was seen to take more than 30 on a very loaded one. A longer
+ * wait could pass the margin between `--timeout` and the time limit of the
+ * caller (docs/usage.md).
  */
-const KILL_LIMIT_MS = 30_000;
+const KILL_LIMIT_MS = 45_000;
+
+/** When taskkill needs longer than this, the second way starts beside it. */
+const TASKKILL_ALONE_MS = 3000;
 
 /**
  * The signals that a caller, a terminal or a service manager sends to end a
@@ -74,16 +80,19 @@ export function taskkillPath(env = process.env) {
  * direct child is in a job that ends with this process. taskkill finds the tree
  * from the direct child. If that is gone too early, the rest of the tree runs on.
  *
- * Known limit on Windows: taskkill makes its process list first and kills some
- * seconds later. It does not see a process that the tree starts in between.
+ * Known limit on Windows: taskkill makes its process list first and kills later.
+ * It does not see a process that the tree starts in between.
  *
  * @param {import("node:child_process").ChildProcess} child
  * @param {object}  [options]
  * @param {boolean} [options.group]  The child leads its own POSIX process group.
+ * @param {{ from: number, to: number }} [options.started]  The time before and
+ *   after the start of the child. Without it, the second way on Windows is not used.
+ * @param {string} [options.taskkill]  A test replaces it.
  * @returns {Promise<void>}  Settles when the stop is done. It never rejects. On
  *   POSIX the signal is sent before the function returns.
  */
-export function killTree(child, { group = false, platform = process.platform, env = process.env } = {}) {
+export function killTree(child, { group = false, platform = process.platform, env = process.env, started, taskkill = taskkillPath(env) } = {}) {
 	const pid = child.pid;
 	if (!pid) return Promise.resolve();
 	const fallback = () => {
@@ -98,33 +107,7 @@ export function killTree(child, { group = false, platform = process.platform, en
 		// closed its handle, so Windows can give the id to another program. taskkill
 		// would then stop that program. The helper runs on: nothing leads to it safely.
 		if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-		return new Promise((resolve) => {
-			let limit;
-			const done = (stopped) => {
-				clearTimeout(limit);
-				// taskkill could not stop the tree. Stop the direct child at least.
-				if (!stopped) fallback();
-				resolve();
-			};
-			try {
-				const killer = spawn(taskkillPath(env), ["/PID", String(pid), "/T", "/F"], {
-					stdio: "ignore",
-					windowsHide: true,
-					// Not in the job of this process: a stop of `hd` must not stop taskkill.
-					detached: true,
-				});
-				killer.on("error", () => done(false));
-				killer.on("close", (code) => done(code === 0));
-				// Rule 2 applies to taskkill also. At the limit, let it work on alone. Do
-				// not stop the direct child here: taskkill can still need it.
-				limit = setTimeout(() => {
-					killer.unref();
-					resolve();
-				}, KILL_LIMIT_MS);
-			} catch {
-				done(false);
-			}
-		});
+		return stopWindowsTree(child, { env, started, taskkill, fallback });
 	}
 	try {
 		if (group) process.kill(-pid, "SIGKILL");
@@ -133,6 +116,72 @@ export function killTree(child, { group = false, platform = process.platform, en
 		fallback();
 	}
 	return Promise.resolve();
+}
+
+/**
+ * The Windows part of `killTree`: taskkill first, because it is fast on a usual
+ * machine. When it fails or is slow, the snapshot way starts (windows-tree.mjs).
+ * The first that succeeds ends the wait and stops the other one.
+ */
+function stopWindowsTree(child, { env, started, taskkill, fallback }) {
+	return new Promise((resolve) => {
+		const helpers = [];
+		let open = 0;
+		let settled = false;
+		let second = started ? () => begin(snapshotStop(child.pid, started, env)) : null;
+
+		const settle = () => {
+			settled = true;
+			clearTimeout(alone);
+			clearTimeout(limit);
+			resolve();
+		};
+		const beginSecond = () => {
+			const start = second;
+			second = null;
+			start?.();
+		};
+		const begin = ({ command, args, env: own = env, detached = true, done = 0 }) => {
+			open += 1;
+			let ended = false;
+			// Node reports a failed start two times, as `error` and as `close`.
+			const end = (stopped) => {
+				if (ended || settled) return;
+				ended = true;
+				open -= 1;
+				if (stopped) {
+					// A slow taskkill must not use the process id later: it can be another program by then.
+					for (const helper of helpers) if (helper.exitCode === null) helper.kill();
+					settle();
+					return;
+				}
+				beginSecond();
+				if (open > 0 || settled) return;
+				// No way worked. Stop the direct child at least.
+				fallback();
+				settle();
+			};
+			try {
+				// taskkill is detached: not in the job of this process, so a stop of `hd` does
+				// not stop it. PowerShell cannot be (see DONE in windows-tree.mjs).
+				const helper = spawn(command, args, { env: own, stdio: "ignore", windowsHide: true, detached });
+				helpers.push(helper);
+				helper.on("error", () => end(false));
+				helper.on("close", (code) => end(code === done));
+			} catch {
+				end(false);
+			}
+		};
+
+		const alone = setTimeout(beginSecond, TASKKILL_ALONE_MS);
+		// Rule 2 applies to the helpers also. At the limit, taskkill works on alone, and
+		// PowerShell until `hd` ends. Do not stop the direct child here: both need it.
+		const limit = setTimeout(() => {
+			for (const helper of helpers) helper.unref();
+			settle();
+		}, KILL_LIMIT_MS);
+		begin({ command: taskkill, args: ["/PID", String(child.pid), "/T", "/F"] });
+	});
 }
 
 /**
@@ -185,7 +234,7 @@ export function execute(command, args = [], options = {}) {
 		// Stop the child, then wait at most `waitMs` for its output pipes to close.
 		const stop = (waitMs) => {
 			if (killed) return;
-			if (tree) killed = killTree(child, { group });
+			if (tree) killed = killTree(child, { group, started });
 			else {
 				child.kill("SIGKILL");
 				killed = Promise.resolve();
@@ -207,6 +256,7 @@ export function execute(command, args = [], options = {}) {
 		}
 
 		let child;
+		const started = { from: startedAt, to: startedAt };
 		try {
 			child = spawn(command, args, {
 				cwd,
@@ -219,6 +269,7 @@ export function execute(command, args = [], options = {}) {
 			finish(null, null, error);
 			return;
 		}
+		started.to = Date.now();
 		running.add(stop);
 
 		timer = setTimeout(() => {

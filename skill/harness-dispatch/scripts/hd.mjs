@@ -16,6 +16,7 @@ let __ns_src_dispatch_parse_mjs;
 let __ns_src_dispatch_envelope_mjs;
 let __ns_src_dispatch_guard_mjs;
 let __ns_src_dispatch_request_mjs;
+let __ns_src_util_windows_tree_mjs;
 let __ns_src_util_exec_mjs;
 let __ns_src_detect_cli_mjs;
 let __ns_src_dispatch_resolve_mjs;
@@ -469,6 +470,111 @@ return { EFFORTS, ACCESS_MODES, DEFAULT_ACCESS, DEFAULT_TIMEOUT_SEC, DEFAULT_MAX
 })();
 
 // ======================================================================
+// src/util/windows-tree.mjs
+__ns_src_util_windows_tree_mjs = (() => {
+// Stop a process tree on Windows without WMI.
+//
+// Why: `taskkill /T` reads the process list from WMI. On a very loaded machine
+// that query is cancelled after about 30 seconds ("ERROR: Call cancelled",
+// measured on 2026-12-26), taskkill stops nothing, and the helpers of a target
+// run on. The Toolhelp snapshot of kernel32 has no such limit. Node cannot call
+// it without native code, so the PowerShell that is part of Windows does it.
+//
+// Why not only this way: PowerShell starts more slowly than taskkill, and a
+// policy can forbid `Add-Type`. So `killTree` uses it as the second way.
+
+
+
+/** Absolute path of powershell.exe, for the same reason as `taskkillPath`. */
+function powershellPath(env = process.env) {
+	return join(env.SystemRoot ?? env.windir ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
+// The C# text has no single quote, so a PowerShell string in single quotes can hold it.
+// Flag 2 is TH32CS_SNAPPROCESS. `Pairs` gives pid, parent pid, pid, parent pid, ...
+const SNAPSHOT = `[StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct Entry {
+	public uint size, usage, pid; public IntPtr heap; public uint module, threads, parent; public int priority; public uint flags;
+	[MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string file; }
+[DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+[DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern bool Process32FirstW(IntPtr snap, ref Entry e);
+[DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern bool Process32NextW(IntPtr snap, ref Entry e);
+[DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+public static int[] Pairs() {
+	var list = new System.Collections.Generic.List<int>();
+	var e = new Entry(); e.size = (uint)Marshal.SizeOf(typeof(Entry));
+	IntPtr s = CreateToolhelp32Snapshot(2, 0);
+	if (s == new IntPtr(-1)) throw new System.ComponentModel.Win32Exception();
+	try { if (Process32FirstW(s, ref e)) do { list.Add((int)e.pid); list.Add((int)e.parent); } while (Process32NextW(s, ref e)); }
+	finally { CloseHandle(s); }
+	return list.ToArray(); }`;
+
+/**
+ * The exit code of success. Not 0, because PowerShell without a console (Node
+ * option `detached`) ends with 0 and runs nothing, measured on 2026-12-26.
+ */
+const DONE = 42;
+
+/**
+ * The PowerShell program. Exit code DONE: a snapshot shows no process of the tree.
+ *
+ * Windows uses process ids again. Two checks keep other programs safe:
+ *   - the root must have started while `execute` started it;
+ *   - each other process must have started after the root. This is tested before
+ *     its children are searched, because Windows keeps the id of a parent that is
+ *     gone, and an old program can so point to the id of the root.
+ * The program takes a new snapshot after each round, so it also finds a process
+ * that the tree started in the meantime.
+ */
+const PROGRAM = `$ErrorActionPreference = 'Stop'
+$root = ${"$"}{root}
+$from = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{from}).LocalDateTime.AddSeconds(-1)
+$to = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{to}).LocalDateTime.AddSeconds(1)
+Add-Type -Namespace Hd -Name Snapshot -MemberDefinition '${SNAPSHOT}'
+function Get-Own($id) {
+	try { $process = [Diagnostics.Process]::GetProcessById($id); if ($process.StartTime -ge $from) { return $process } } catch { }
+}
+$first = Get-Own $root
+if ($first -and $first.StartTime -gt $to) { exit 3 }
+$tree = @{ $root = $true }
+for ($round = 0; $round -lt 20; $round++) {
+	$pairs = [Hd.Snapshot]::Pairs()
+	$found = @{}
+	do {
+		$more = $false
+		for ($i = 0; $i -lt $pairs.Length; $i += 2) {
+			$id = $pairs[$i]
+			if ($found.ContainsKey($id) -or -not ($id -eq $root -or $tree.ContainsKey($pairs[$i + 1]))) { continue }
+			$found[$id] = Get-Own $id
+			if ($found[$id]) { $tree[$id] = $true; $more = $true }
+		}
+	} while ($more)
+	$left = @($found.Values | Where-Object { $_ })
+	if ($left.Count -eq 0) { exit ${DONE} }
+	foreach ($process in $left) { try { $process.Kill() } catch { } }
+	Start-Sleep -Milliseconds 100
+}
+exit 1`;
+
+/**
+ * The command that stops the tree of `root`.
+ *
+ * @param {number} root  Process id of the direct child.
+ * @param {{ from: number, to: number }} started  The time before and after its start (ms).
+ * @returns {{ command: string, args: string[], env: object, detached: boolean, done: number }}
+ *   How to start it, and the exit code that means success.
+ */
+function snapshotStop(root, started, env = process.env) {
+	const values = { root, from: started.from, to: started.to };
+	const program = PROGRAM.replace(/\$\{(root|from|to)\}/g, (_, name) => String(Math.trunc(Number(values[name]))));
+	// A caller in PowerShell 7 passes its module path on. Windows PowerShell then loads the wrong `Add-Type`.
+	const clean = Object.fromEntries(Object.entries(env).filter(([name]) => name.toLowerCase() !== "psmodulepath"));
+	const args = ["-NoProfile", "-NonInteractive", "-Command", program];
+	return { command: powershellPath(env), args, env: clean, detached: false, done: DONE };
+}
+return { powershellPath, snapshotStop };
+})();
+
+// ======================================================================
 // src/util/exec.mjs
 __ns_src_util_exec_mjs = (() => {
 // Child-process helpers.
@@ -493,12 +599,18 @@ __ns_src_util_exec_mjs = (() => {
 
 
 
+const { snapshotStop } = __ns_src_util_windows_tree_mjs;
+
 /**
- * The longest wait for taskkill. It takes 1 second on an idle machine and was
- * seen to take more than 30 at full CPU load. A longer wait could pass the
- * margin between `--timeout` and the time limit of the caller (docs/usage.md).
+ * The longest wait for the stop of a tree on Windows. It takes 1 second on an
+ * idle machine and was seen to take more than 30 on a very loaded one. A longer
+ * wait could pass the margin between `--timeout` and the time limit of the
+ * caller (docs/usage.md).
  */
-const KILL_LIMIT_MS = 30_000;
+const KILL_LIMIT_MS = 45_000;
+
+/** When taskkill needs longer than this, the second way starts beside it. */
+const TASKKILL_ALONE_MS = 3000;
 
 /**
  * The signals that a caller, a terminal or a service manager sends to end a
@@ -547,16 +659,19 @@ function taskkillPath(env = process.env) {
  * direct child is in a job that ends with this process. taskkill finds the tree
  * from the direct child. If that is gone too early, the rest of the tree runs on.
  *
- * Known limit on Windows: taskkill makes its process list first and kills some
- * seconds later. It does not see a process that the tree starts in between.
+ * Known limit on Windows: taskkill makes its process list first and kills later.
+ * It does not see a process that the tree starts in between.
  *
  * @param {import("node:child_process").ChildProcess} child
  * @param {object}  [options]
  * @param {boolean} [options.group]  The child leads its own POSIX process group.
+ * @param {{ from: number, to: number }} [options.started]  The time before and
+ *   after the start of the child. Without it, the second way on Windows is not used.
+ * @param {string} [options.taskkill]  A test replaces it.
  * @returns {Promise<void>}  Settles when the stop is done. It never rejects. On
  *   POSIX the signal is sent before the function returns.
  */
-function killTree(child, { group = false, platform = process.platform, env = process.env } = {}) {
+function killTree(child, { group = false, platform = process.platform, env = process.env, started, taskkill = taskkillPath(env) } = {}) {
 	const pid = child.pid;
 	if (!pid) return Promise.resolve();
 	const fallback = () => {
@@ -571,33 +686,7 @@ function killTree(child, { group = false, platform = process.platform, env = pro
 		// closed its handle, so Windows can give the id to another program. taskkill
 		// would then stop that program. The helper runs on: nothing leads to it safely.
 		if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-		return new Promise((resolve) => {
-			let limit;
-			const done = (stopped) => {
-				clearTimeout(limit);
-				// taskkill could not stop the tree. Stop the direct child at least.
-				if (!stopped) fallback();
-				resolve();
-			};
-			try {
-				const killer = spawn(taskkillPath(env), ["/PID", String(pid), "/T", "/F"], {
-					stdio: "ignore",
-					windowsHide: true,
-					// Not in the job of this process: a stop of `hd` must not stop taskkill.
-					detached: true,
-				});
-				killer.on("error", () => done(false));
-				killer.on("close", (code) => done(code === 0));
-				// Rule 2 applies to taskkill also. At the limit, let it work on alone. Do
-				// not stop the direct child here: taskkill can still need it.
-				limit = setTimeout(() => {
-					killer.unref();
-					resolve();
-				}, KILL_LIMIT_MS);
-			} catch {
-				done(false);
-			}
-		});
+		return stopWindowsTree(child, { env, started, taskkill, fallback });
 	}
 	try {
 		if (group) process.kill(-pid, "SIGKILL");
@@ -606,6 +695,72 @@ function killTree(child, { group = false, platform = process.platform, env = pro
 		fallback();
 	}
 	return Promise.resolve();
+}
+
+/**
+ * The Windows part of `killTree`: taskkill first, because it is fast on a usual
+ * machine. When it fails or is slow, the snapshot way starts (windows-tree.mjs).
+ * The first that succeeds ends the wait and stops the other one.
+ */
+function stopWindowsTree(child, { env, started, taskkill, fallback }) {
+	return new Promise((resolve) => {
+		const helpers = [];
+		let open = 0;
+		let settled = false;
+		let second = started ? () => begin(snapshotStop(child.pid, started, env)) : null;
+
+		const settle = () => {
+			settled = true;
+			clearTimeout(alone);
+			clearTimeout(limit);
+			resolve();
+		};
+		const beginSecond = () => {
+			const start = second;
+			second = null;
+			start?.();
+		};
+		const begin = ({ command, args, env: own = env, detached = true, done = 0 }) => {
+			open += 1;
+			let ended = false;
+			// Node reports a failed start two times, as `error` and as `close`.
+			const end = (stopped) => {
+				if (ended || settled) return;
+				ended = true;
+				open -= 1;
+				if (stopped) {
+					// A slow taskkill must not use the process id later: it can be another program by then.
+					for (const helper of helpers) if (helper.exitCode === null) helper.kill();
+					settle();
+					return;
+				}
+				beginSecond();
+				if (open > 0 || settled) return;
+				// No way worked. Stop the direct child at least.
+				fallback();
+				settle();
+			};
+			try {
+				// taskkill is detached: not in the job of this process, so a stop of `hd` does
+				// not stop it. PowerShell cannot be (see DONE in windows-tree.mjs).
+				const helper = spawn(command, args, { env: own, stdio: "ignore", windowsHide: true, detached });
+				helpers.push(helper);
+				helper.on("error", () => end(false));
+				helper.on("close", (code) => end(code === done));
+			} catch {
+				end(false);
+			}
+		};
+
+		const alone = setTimeout(beginSecond, TASKKILL_ALONE_MS);
+		// Rule 2 applies to the helpers also. At the limit, taskkill works on alone, and
+		// PowerShell until `hd` ends. Do not stop the direct child here: both need it.
+		const limit = setTimeout(() => {
+			for (const helper of helpers) helper.unref();
+			settle();
+		}, KILL_LIMIT_MS);
+		begin({ command: taskkill, args: ["/PID", String(child.pid), "/T", "/F"] });
+	});
 }
 
 /**
@@ -658,7 +813,7 @@ function execute(command, args = [], options = {}) {
 		// Stop the child, then wait at most `waitMs` for its output pipes to close.
 		const stop = (waitMs) => {
 			if (killed) return;
-			if (tree) killed = killTree(child, { group });
+			if (tree) killed = killTree(child, { group, started });
 			else {
 				child.kill("SIGKILL");
 				killed = Promise.resolve();
@@ -680,6 +835,7 @@ function execute(command, args = [], options = {}) {
 		}
 
 		let child;
+		const started = { from: startedAt, to: startedAt };
 		try {
 			child = spawn(command, args, {
 				cwd,
@@ -692,6 +848,7 @@ function execute(command, args = [], options = {}) {
 			finish(null, null, error);
 			return;
 		}
+		started.to = Date.now();
 		running.add(stop);
 
 		timer = setTimeout(() => {
@@ -1475,7 +1632,7 @@ const PROBE_TIMEOUT_MS = 60_000;
 
 /**
  * The second try. 60 + 45 = 105 seconds, under the 120 seconds of a usual shell
- * tool of a caller. On a loaded machine the stop of each try adds up to 33
+ * tool of a caller. On a loaded machine the stop of each try adds up to 48
  * seconds, so the documents tell the caller to allow 240 seconds for `doctor`.
  */
 const PROBE_RETRY_TIMEOUT_MS = 45_000;
