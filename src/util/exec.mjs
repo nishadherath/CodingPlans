@@ -15,9 +15,28 @@
 //     helpers (npm launchers, shells, language servers). Killing only the
 //     direct child leaves them running and they keep the output pipes open.
 //     `killTree` and `execute` implement this rule for the dispatch engine.
+//     The same rule applies when a signal stops the caller: `withStopSignals`.
 
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { constants } from "node:os";
 import { join } from "node:path";
+
+/** The longest wait for taskkill. Under full CPU load it took up to 15 seconds. */
+const KILL_LIMIT_MS = 30_000;
+
+/** The signals that a caller, a terminal or a service manager sends to end a program. */
+const STOP_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"];
+
+/** After a stop signal: the longest wait for the output pipes, and for the whole end. */
+const STOP_GRACE_MS = 1000;
+const STOP_LIMIT_MS = 2000;
+
+/** The stop function of each child that `execute` runs now. */
+const running = new Set();
+
+/** True after a stop signal. Then `execute` starts no new child. */
+let stopping = false;
 
 export class ExecError extends Error {
 	constructor(message, { code, stdout = "", stderr = "", timedOut = false, command = "" } = {}) {
@@ -44,13 +63,19 @@ export function taskkillPath(env = process.env) {
  * with `detached: true` (its own process group). Then one signal to the
  * negative pid reaches the whole group.
  *
+ * The caller must wait for the result before the process ends. On Windows,
+ * Node puts taskkill in a job that ends with the process. If `hd` ends first,
+ * taskkill ends too, and a tree that it did not reach yet runs on.
+ *
  * @param {import("node:child_process").ChildProcess} child
  * @param {object}  [options]
  * @param {boolean} [options.group]  The child leads its own POSIX process group.
+ * @returns {Promise<void>}  Settles when the stop is done. It never rejects. On
+ *   POSIX the signal is sent before the function returns.
  */
 export function killTree(child, { group = false, platform = process.platform, env = process.env } = {}) {
 	const pid = child.pid;
-	if (!pid) return;
+	if (!pid) return Promise.resolve();
 	const fallback = () => {
 		try {
 			child.kill("SIGKILL");
@@ -59,22 +84,30 @@ export function killTree(child, { group = false, platform = process.platform, en
 		}
 	};
 	if (platform === "win32") {
-		try {
-			const killer = spawn(taskkillPath(env), ["/PID", String(pid), "/T", "/F"], {
-				stdio: "ignore",
-				windowsHide: true,
-			});
-			killer.on("error", fallback);
-			// A non-zero code means taskkill could not stop the tree. Stop the
-			// direct child at least.
-			killer.on("close", (code) => {
-				if (code !== 0) fallback();
-			});
-			killer.unref();
-		} catch {
-			fallback();
-		}
-		return;
+		return new Promise((resolve) => {
+			let limit;
+			const done = (stopped) => {
+				clearTimeout(limit);
+				// taskkill could not stop the tree. Stop the direct child at least.
+				if (!stopped) fallback();
+				resolve();
+			};
+			try {
+				const killer = spawn(taskkillPath(env), ["/PID", String(pid), "/T", "/F"], {
+					stdio: "ignore",
+					windowsHide: true,
+				});
+				killer.on("error", () => done(false));
+				killer.on("close", (code) => done(code === 0));
+				// Rule 2 applies to taskkill also.
+				limit = setTimeout(() => {
+					killer.kill();
+					done(false);
+				}, KILL_LIMIT_MS);
+			} catch {
+				done(false);
+			}
+		});
 	}
 	try {
 		if (group) process.kill(-pid, "SIGKILL");
@@ -82,6 +115,7 @@ export function killTree(child, { group = false, platform = process.platform, en
 	} catch {
 		fallback();
 	}
+	return Promise.resolve();
 }
 
 /**
@@ -90,6 +124,9 @@ export function killTree(child, { group = false, platform = process.platform, en
  * The result always has the same shape. A failure to start is reported in
  * `spawnError`; a timeout is reported in `timedOut`. The dispatch engine
  * needs this because each outcome maps to a different error code.
+ *
+ * After a stop signal (see `withStopSignals`) no child starts: the result then
+ * has a `spawnError` with the code ECANCELED.
  *
  * @param {string}   command      Absolute path of an executable.
  * @param {string[]} args
@@ -117,14 +154,40 @@ export function execute(command, args = [], options = {}) {
 		let settled = false;
 		let timer;
 		let grace;
+		let killed = null;
 
 		const finish = (code, signal, spawnError = null) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
 			clearTimeout(grace);
+			running.delete(stop);
 			resolve({ code, signal, stdout, stderr, timedOut, spawnError, durationMs: Date.now() - startedAt });
 		};
+
+		// Stop the child, then wait at most `waitMs` for its output pipes to close.
+		const stop = (waitMs) => {
+			if (killed) return;
+			if (tree) killed = killTree(child, { group });
+			else {
+				child.kill("SIGKILL");
+				killed = Promise.resolve();
+			}
+			killed.then(() => {
+				if (settled) return;
+				// A grandchild that survives can keep the pipes open. Do not wait for it.
+				grace = setTimeout(() => {
+					child.stdout?.destroy();
+					child.stderr?.destroy();
+					finish(null, "SIGKILL");
+				}, waitMs);
+			});
+		};
+
+		if (stopping) {
+			finish(null, null, Object.assign(new Error("A signal stopped the caller."), { code: "ECANCELED" }));
+			return;
+		}
 
 		let child;
 		try {
@@ -139,17 +202,11 @@ export function execute(command, args = [], options = {}) {
 			finish(null, null, error);
 			return;
 		}
+		running.add(stop);
 
 		timer = setTimeout(() => {
 			timedOut = true;
-			if (tree) killTree(child, { group });
-			else child.kill("SIGKILL");
-			// A grandchild that survives can keep the pipes open. Do not wait for it.
-			grace = setTimeout(() => {
-				child.stdout?.destroy();
-				child.stderr?.destroy();
-				finish(null, "SIGKILL");
-			}, graceMs);
+			stop(graceMs);
 		}, timeoutMs);
 
 		child.stdout?.setEncoding("utf8");
@@ -166,13 +223,97 @@ export function execute(command, args = [], options = {}) {
 			// An error after a successful start (a failed kill) is not fatal.
 			if (child.pid === undefined) finish(null, null, error);
 		});
-		child.on("close", (code, signal) => finish(code, signal));
+		child.on("close", (code, signal) => {
+			// The child can end before taskkill reaches the rest of the tree. The
+			// caller can end at once after this result, so wait for taskkill.
+			if (killed) killed.then(() => finish(code, signal));
+			else finish(code, signal);
+		});
 
 		// The child can exit before it reads stdin. EPIPE must not crash the process.
 		child.stdin?.on("error", () => {});
 		if (input !== undefined) child.stdin?.end(input);
 		else child.stdin?.end();
 	});
+}
+
+/**
+ * The signals that this process ignores since its start. `nohup` ignores
+ * SIGHUP, and a shell script ignores SIGINT for a background job. A handler
+ * would cancel that choice of the user. Node has no function for it. Linux
+ * shows the mask in /proc. On another system the result is empty.
+ */
+function ignoredSignals() {
+	try {
+		const mask = BigInt(`0x${/^SigIgn:\s*([0-9a-f]+)$/m.exec(readFileSync("/proc/self/status", "utf8"))[1]}`);
+		return STOP_SIGNALS.filter((name) => (mask >> BigInt(constants.signals[name] - 1)) & 1n);
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * Run `task`. On SIGTERM, SIGINT or SIGHUP, stop the tree of each running
+ * child, then end this process with that signal.
+ *
+ * Why: on POSIX a target leads its own process group (see `execute`). A signal
+ * to the caller does not reach it. Without this function the target runs on,
+ * uses quota and can write files.
+ *
+ * Only the entry point of `hd` calls this function. An import must not change
+ * the signals of a host program, and the handlers go away when `task` ends.
+ * The legacy CLI does not call it: its children stay in its own group, so
+ * Ctrl-C reaches them.
+ *
+ * The order on a signal:
+ *   1. Send SIGKILL to each tree, at once. The sender can send SIGKILL to this
+ *      process soon after.
+ *   2. Let `task` end, for at most STOP_LIMIT_MS. So the log and the use record
+ *      are written, and the temporary files of the run are deleted.
+ *   3. Remove the handlers and raise the signal again. The parent sees the
+ *      usual result: a shell shows 128 + the signal number.
+ * With no child there is nothing to stop, and step 2 is left out: `task` can
+ * wait for stdin for ever. A second signal changes nothing: the trees are
+ * stopped, and the end has a time limit. (`timeout` sends its signal twice.)
+ *
+ * SIGKILL cannot be handled. Windows needs no handler here: it has no such
+ * signals between processes, and a job object stops the direct child.
+ *
+ * @template T
+ * @param {() => Promise<T>} task
+ * @returns {Promise<T>}
+ */
+export async function withStopSignals(task) {
+	if (process.platform === "win32") return task();
+	const ignored = ignoredSignals();
+	const signals = STOP_SIGNALS.filter((name) => !ignored.includes(name));
+	let received = null;
+
+	const removeHandlers = () => {
+		for (const name of signals) process.off(name, onSignal);
+	};
+	const end = () => {
+		removeHandlers();
+		process.kill(process.pid, received);
+		// The kernel does not apply the default action to process 1 of a container.
+		process.exit(128 + constants.signals[received]);
+	};
+	function onSignal(name) {
+		if (received) return;
+		received = name;
+		stopping = true;
+		if (running.size === 0) end();
+		for (const stop of running) stop(STOP_GRACE_MS);
+		setTimeout(end, STOP_LIMIT_MS);
+	}
+
+	for (const name of signals) process.on(name, onSignal);
+	try {
+		return await task();
+	} finally {
+		if (received) end();
+		removeHandlers();
+	}
 }
 
 /**

@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,11 +22,11 @@ function alive(pid) {
 	}
 }
 
-/** Wait until a file exists, at most `limitMs`. */
-async function waitForFile(file, limitMs = 10_000) {
+/** Wait until `check` gives a true value, at most `limitMs`. The limit only bounds a failure. */
+async function waitFor(check, limitMs = 60_000) {
 	const end = Date.now() + limitMs;
 	while (Date.now() < end) {
-		if (existsSync(file)) return true;
+		if (check()) return true;
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
 	return false;
@@ -59,31 +59,92 @@ test("execute reports a missing program in spawnError and does not reject", asyn
 	assert.equal(result.code, null);
 });
 
-test("execute: a timeout stops the whole process tree", async () => {
+// The next two tests hold the time limit of `execute` until the grandchild runs.
+// Reason: the limit starts with the child. On a loaded machine Node needs some
+// seconds to start, so a fixed limit fires before there is a tree to stop.
+
+const LIMIT_MS = 987_654;
+
+/**
+ * Program text: a child that starts a grandchild. Each writes its process id,
+ * and each ends by itself after one minute, so nothing stays for ever.
+ *
+ * On Windows, Node puts a Node parent and its normal children in one
+ * kill-on-close job, so a normal grandchild dies with its parent and proves
+ * nothing. A detached grandchild leaves that job. Only `taskkill /T` finds
+ * it, by the parent process id. On POSIX a normal grandchild is in the
+ * process group of the child, and a signal to the group reaches it.
+ */
+function treeProgram(dir) {
+	const live = (name) => `require('fs').writeFileSync(${JSON.stringify(join(dir, `${name}.pid`))}, String(process.pid)); setTimeout(() => {}, 60000);`;
+	return `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(live("grandchild"))}], { stdio: 'ignore', detached: ${process.platform === "win32"} }); ${live("child")}`;
+}
+
+/** The process id in `<name>.pid`, or 0. */
+function readPid(dir, name) {
+	const file = join(dir, `${name}.pid`);
+	return existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+}
+
+/** A temporary folder. After the test, stop each process that wrote its id there, then delete it. */
+function treeFolder(t) {
 	const dir = mkdtempSync(join(tmpdir(), "hd-exec-test-"));
-	try {
-		const pidFile = join(dir, "grandchild.pid");
-		// The child starts a grandchild that lives until it is killed.
-		// On Windows, Node puts a Node parent and its normal children in one
-		// kill-on-close job, so a normal grandchild dies with its parent and proves
-		// nothing. A detached grandchild leaves that job. Only `taskkill /T` finds
-		// it, by the parent process id. On POSIX a normal grandchild is in the
-		// process group of the child, and a signal to the group reaches it.
-		const detached = process.platform === "win32";
-		const grandchild = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(()=>{}, 1000);`;
-		const child = `const {spawn}=require('child_process'); spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], {stdio:'ignore', detached:${detached}}); setInterval(()=>{}, 1000);`;
-		const started = Date.now();
-		const result = await execute(node, ["-e", child], { timeoutMs: 1500, killTree: true });
-		assert.equal(result.timedOut, true);
-		assert.ok(Date.now() - started < 20_000, "the call must not wait for the grandchild");
-		assert.ok(await waitForFile(pidFile), "the grandchild must have started");
-		const grandchildPid = Number(readFileSync(pidFile, "utf8"));
-		// Give the kill a moment to take effect.
-		for (let i = 0; i < 40 && alive(grandchildPid); i++) await new Promise((resolve) => setTimeout(resolve, 100));
-		assert.equal(alive(grandchildPid), false, "the grandchild is still running: the tree was not killed");
-	} finally {
+	t.after(() => {
+		for (const name of ["child", "grandchild"]) {
+			const pid = readPid(dir, name);
+			if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+		}
 		rmSync(dir, { recursive: true, force: true });
+	});
+	return dir;
+}
+
+/** Wait until the processes are gone. A killed process can need a moment to leave the process table. */
+async function assertGone(pids) {
+	for (let i = 0; i < 50 && pids.some(alive); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.deepEqual(pids.filter(alive), [], "a process is still running: the tree was not killed");
+}
+
+test("execute: a timeout stops the whole process tree", { timeout: 120_000 }, async (t) => {
+	const dir = treeFolder(t);
+	const realSetTimeout = globalThis.setTimeout;
+	let fireLimit;
+	globalThis.setTimeout = (callback, ms, ...rest) => (ms === LIMIT_MS ? ((fireLimit = callback), undefined) : realSetTimeout(callback, ms, ...rest));
+	let pending;
+	try {
+		pending = execute(node, ["-e", treeProgram(dir)], { timeoutMs: LIMIT_MS, killTree: true });
+	} finally {
+		globalThis.setTimeout = realSetTimeout;
 	}
+	assert.ok(await waitFor(() => readPid(dir, "child") && readPid(dir, "grandchild")), "the grandchild must have started");
+	const pids = [readPid(dir, "child"), readPid(dir, "grandchild")];
+	assert.deepEqual(pids.map(alive), [true, true]);
+
+	fireLimit();
+	assert.equal((await pending).timedOut, true);
+	await assertGone(pids);
+});
+
+// `hd` ends as soon as it has the result. On Windows a taskkill that still works
+// then ends with it (the job of Node), and the grandchild runs on. With a grace
+// of 1 ms the pipes give no extra time, so `execute` itself must wait.
+test("execute: the tree is stopped when the caller ends at once after a timeout", { timeout: 120_000 }, async (t) => {
+	const dir = treeFolder(t);
+	const caller = `
+		import { readFileSync } from "node:fs";
+		const { execute } = await import(${JSON.stringify(new URL("../../src/util/exec.mjs", import.meta.url).href)});
+		const realSetTimeout = globalThis.setTimeout;
+		let fireLimit;
+		globalThis.setTimeout = (callback, ms, ...rest) => (ms === ${LIMIT_MS} ? ((fireLimit = callback), undefined) : realSetTimeout(callback, ms, ...rest));
+		const pending = execute(process.execPath, ["-e", ${JSON.stringify(treeProgram(dir))}], { timeoutMs: ${LIMIT_MS}, killTree: true, graceMs: 1 });
+		const ready = () => { try { return ["child", "grandchild"].every((name) => Number(readFileSync(${JSON.stringify(dir)} + "/" + name + ".pid", "utf8")) > 0); } catch { return false; } };
+		while (!ready()) await new Promise((resolve) => realSetTimeout(resolve, 20));
+		fireLimit();
+		const result = await pending;
+		process.stdout.write(String(result.timedOut), () => process.exit(0));`;
+	const result = await execute(node, ["--input-type=module", "-e", caller], { timeoutMs: 90_000 });
+	assert.equal(result.stdout, "true", result.stderr);
+	await assertGone([readPid(dir, "child"), readPid(dir, "grandchild")]);
 });
 
 test("run keeps its legacy behaviour: rejects on non-zero, timeout and spawn failure", async () => {
