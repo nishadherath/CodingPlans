@@ -7,6 +7,8 @@
 // tool and no MCP server tool. The server list comes from `codex mcp list
 // --json` (no model call). A read run with unknown servers is not a read run,
 // so a failed list stops the run.
+// Evidence with Codex 0.179.0 (2026-12-27): only `web_search="disabled"` removes the
+// built-in web tool from the model request.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -76,6 +78,8 @@ test("codex read: the servers are listed first, and each enabled one is switched
 			assert.ok(args.includes(flag), flag);
 			assert.equal(args[args.indexOf(flag) - 1], "-c");
 		}
+		const web = args.indexOf('web_search="disabled"');
+		assert.ok(web > 0 && args[web - 1] === "-c", "the web tool is off");
 		assert.ok(!args.some((arg) => arg.includes("off_one")), "a server that is already off gets no override");
 	} finally {
 		box.cleanup();
@@ -91,13 +95,14 @@ test("codex read: no servers means no override, and a resume is hardened too", a
 		const args = exec.calls[1].args;
 		assert.deepEqual(args.slice(0, 2), ["exec", "resume"]);
 		assert.ok(args.includes("--disable") && !args.some((arg) => arg.startsWith("mcp_servers")));
+		assert.ok(args.includes('web_search="disabled"'), "a resumed read run has no web tool");
 	} finally {
 		box.cleanup();
 	}
 });
 
 for (const [name, list] of [
-	["a failed list call", makeResult({ code: 1, stderr: "boom" })],
+	["a failed list call", makeResult({ code: 1, stdout: "[]", stderr: "boom" })],
 	["a list that is not JSON", makeResult({ stdout: "No MCP servers configured." })],
 	["a list that is not an array", makeResult({ stdout: '{"servers":[]}' })],
 	["a server without a name", makeResult({ stdout: '[{"enabled":true}]' })],
@@ -121,14 +126,32 @@ for (const [name, list] of [
 	});
 }
 
-test("codex write: no list call, no disable flags, no server overrides", async () => {
+// Codex 0.179.0 splits the key of `-c` at a dot, also inside quotes, so the override does nothing good.
+test("codex read: a server with a dot in its name stops the run with a clear message, unless it is off", async () => {
+	const box = tempDir();
+	try {
+		const list = (enabled) => codexExec({ list: makeResult({ stdout: JSON.stringify([{ name: "my.server", enabled }]) }) });
+		const refused = list(true);
+		const envelope = await runCodex(box, {}, refused);
+		assert.equal(envelope.error.code, "target-error");
+		assert.match(envelope.error.message, /"my\.server" has a dot in its name/);
+		assert.equal(refused.calls.length, 1, "only the list call ran");
+		const off = list(false);
+		await runCodex(box, {}, off);
+		assert.equal(off.calls.length, 2, "a server that is off needs no override");
+	} finally {
+		box.cleanup();
+	}
+});
+
+test("codex write: no list call, no disable flags, no server overrides, no web override", async () => {
 	const box = tempDir();
 	try {
 		const exec = codexExec();
 		const envelope = await runCodex(box, { access: "write" }, exec);
 		assert.equal(envelope.ok, true);
 		assert.equal(exec.calls.length, 1);
-		assert.doesNotMatch(exec.calls[0].args.join(" "), /--disable|mcp_servers/);
+		assert.doesNotMatch(exec.calls[0].args.join(" "), /--disable|mcp_servers|web_search/);
 	} finally {
 		box.cleanup();
 	}
@@ -199,8 +222,8 @@ test("SKILL.md and the contract say exactly what the live runs prove about read 
 	assert.match(row("Claude Code"), /No shell tools, no edit tools, no MCP servers, no user, project or local settings, no hooks from them\. Managed settings still apply\./);
 	assert.match(row("Codex"), /read-only sandbox with no approval/);
 	assert.match(row("Codex"), /Plugins, connected apps, computer-use, browser features, hooks and configured MCP servers are off\./);
-	assert.match(row("Codex"), /built-in web tool stays available/);
-	assert.match(row("Antigravity"), /Every shell command is refused\. File tools are refused by plan mode\. MCP and browser tools were not tested in read mode\./);
+	assert.match(row("Codex"), /The built-in web tool is off\./);
+	assert.match(row("Antigravity"), /Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session\. The web search stays available\./);
 	assert.match(skill, /do not put content from a source that you do not trust into a dispatch/);
 	assert.doesNotMatch(skill, /Computer-use and connected-app tools stay available/, "the old claim is gone");
 	const contract = readFileSync(join(root, "docs", "design", "harness-dispatch-contract.md"), "utf8");

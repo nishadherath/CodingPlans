@@ -7,7 +7,7 @@
 import { redact } from "./parse.mjs";
 
 export const SCHEMA = "harness-dispatch/1";
-export const VERSION = "0.4.1";
+export const VERSION = "0.5.0";
 
 /** Process exit code for each `error.code`. */
 const EXIT_CODES = {
@@ -95,6 +95,7 @@ export function buildEnvelope(fields = {}) {
 		exit_code: exitCodeFor(error),
 		error,
 		denied_actions: normalizeDenied(fields.denied_actions),
+		helper_may_run: fields.helper_may_run === true,
 		log_file: fields.log_file ?? null,
 	};
 }

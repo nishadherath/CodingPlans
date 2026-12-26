@@ -235,8 +235,7 @@ function buildBundle(entry, header, mode) {
 
 	if (mode === "script") {
 		// Start `main` only when this file is the script that Node runs. A test
-		// that imports the bundle must not trigger a run. The exit code is set
-		// and not forced with process.exit(), so that stdout can drain.
+		// that imports the bundle must not trigger a run.
 		out.push("const __isScript = (() => {");
 		out.push("\ttry {");
 		out.push("\t\treturn Boolean(process.argv[1]) && __realpath.native(process.argv[1]) === __realpath.native(__fileURLToPath(import.meta.url));");
@@ -244,7 +243,7 @@ function buildBundle(entry, header, mode) {
 		out.push("\t\treturn false;");
 		out.push("\t}");
 		out.push("})();");
-		out.push("if (__isScript) process.exitCode = await __entry.main(process.argv.slice(2));");
+		out.push("if (__isScript) await __entry.runScript();");
 	}
 	return { text: out.join("\n"), count: modules.size };
 }

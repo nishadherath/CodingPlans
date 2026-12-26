@@ -2,6 +2,26 @@
 
 Back to the [README](README.md).
 
+## 0.5.0 (2026-12-27)
+
+- **Fixed (security): with Antigravity 1.6.4, a read run could write files.** Plan mode does not refuse `write_file` any more. An MCP tool that an allow rule of the user names could also run. Read runs now deny commands, file writes, MCP tools, the browser and page fetches. Versions up to 0.4.1 have this fault. Install this version.
+- Codex read runs: the built-in web tool is off (`web_search="disabled"`).
+- Claude Code read runs: `--tools` names the allowed tools (file read and search, web search, sub-agents, skills). Tools such as `EnterWorktree` and `Artifact` are not available any more.
+- The access mappings were proved again with 16 live runs on Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.6.4 ([record](docs/handoffs/2026-12-27-live-proofs.md)).
+- New envelope field `helper_may_run`: `true` when `hd` cannot confirm that each helper that it knows about has stopped. It is an addition, and the schema string stays `harness-dispatch/1`. A reader that rejects unknown fields fails.
+- Fixed (Windows): after a timeout, a helper that the target starts while the stop works does not stay any more. `hd` now uses process snapshots first and `taskkill` as the fallback. With a target that starts a helper every 15 ms, the old order left 26 to 29 helpers in 5 of 5 runs, and the new order none in 5 runs.
+- Fixed: a target that finished while a helper still holds its output gives its real result after 5 to 30 seconds, not `timeout`. The helper keeps running, and `helper_may_run` is `true`. The legacy commands behave the same.
+- Fixed (Windows): the check that a process belongs to the target is stricter. A second process list, made while `hd` holds the process, must show the same parent. The times are UTC, so the end of daylight saving time does not hide a helper. A helper that your user cannot open gives `helper_may_run: true`.
+- Fixed (Windows): `hd` ends when its result is written. Before, a helper that held the unread input of the target kept the `hd` process alive.
+- A `timeout` message says when the target ended by itself during the stop. Its complete answer can be in the log file.
+- Codex read runs: an MCP server that is on and has a dot in its name stops the run with a clear message. Codex cannot switch off such a server for one run.
+- Advice: use `--timeout 500` with a shell limit of 600 seconds (before: 540). `hd` needs some seconds before the target starts.
+- Fixed: `structured` is `null` when the request has no `--schema`. Antigravity repeats the value of an earlier turn after a resume.
+- Logs (finding F8): a user name with a character other than A-Z, a-z, 0-9 and dot, or with more than 64 characters, gets a log folder that ends with a hash of the name. So two users never share a folder name. For such a user, the folder with the earlier name stays, and `hd` does not clean it. Delete it by hand.
+- The installer names the install command for each folder that it skips because the harness folder does not exist. The command is correct for the folder that you are in.
+- Tests: the 45 second limit of the stop, one slow way beside the other, and a policy that forbids `Add-Type` (finding F7). A GitHub Actions workflow runs the unit tests on Linux, macOS and Windows. The suite passes on macOS (Apple silicon and Intel) for the first time, with fake targets.
+- The limits that stay are in `docs/safety.md`, each with its status and its reason.
+
 ## 0.4.1 (2026-12-26)
 
 - `hd list` and `hd doctor` probe the targets in parallel. The output keeps the target order. One slow target no longer adds its time to the others (acceptance finding F2 of 0.4.0).

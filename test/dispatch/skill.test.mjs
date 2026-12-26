@@ -19,7 +19,7 @@ test("SKILL.md has at most 120 lines (contract section 9)", () => {
 // F4, F6: the caller must plan for the limit of its shell tool, and the depth guard is not a promise.
 test("SKILL.md tells the caller about the shell time limit, --out and the depth guard", () => {
 	assert.match(skill, /Your shell tool stops a command at its own limit/);
-	assert.match(skill, /--timeout 540/);
+	assert.match(skill, /--timeout 500/);
 	assert.match(skill, /--out <file>/);
 	// What survives a stop of `hd` (docs/safety.md): the text must not promise more.
 	assert.match(skill, /the target stops too, the work is lost/);

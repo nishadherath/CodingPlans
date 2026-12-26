@@ -53,9 +53,9 @@ What access `read` means for each target:
 
 | Target | Read access |
 |---|---|
-| Claude Code | No shell tools, no edit tools, no MCP servers, no user, project or local settings, no hooks from them. Managed settings still apply. |
-| Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and configured MCP servers are off. **The built-in web tool stays available.** |
-| Antigravity | Every shell command is refused. File tools are refused by plan mode. MCP and browser tools were not tested in read mode. |
+| Claude Code | No shell tools, no edit tools, no MCP servers, no user, project or local settings, no hooks from them. Managed settings still apply. Only the tools for file read, file search, web search, sub-agents and skills are on. |
+| Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and configured MCP servers are off. The built-in web tool is off. |
+| Antigravity | Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session. The web search stays available. Do not use a folder that you do not trust as `--cwd`: Antigravity starts the MCP servers of the plugins in it. |
 
 For all targets: do not put content from a source that you do not trust into a dispatch.
 
@@ -86,6 +86,7 @@ Do not put secrets in a prompt. The target keeps its own session history, and `h
 | `model`, `harness`, `access` | What did the work. |
 | `error` | `null`, or `{ code, message }`. |
 | `denied_actions` | Actions that the target denied, such as `"command: Bash"`. `[]` when none. |
+| `helper_may_run` | `true`: a process that the target started can still run. Tell the operator. |
 | `log_file` | The raw output of the target. Read it when `text` is cut or `error` is unclear. |
 
 Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`, `not-authenticated`,
@@ -113,7 +114,7 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
 - Check the result yourself. A dispatched answer is a report, not a proof. Run the test that the brief names.
 - After a failure, do not send the same task more than one more time. Read `error` and `log_file` first.
 - A dispatch can take minutes. Your shell tool stops a command at its own limit (Claude Code: 120 seconds, at most 600).
-  Raise that limit, use `--timeout 540` or less, or run `hd` in the background, and add `--out <file>`. If you stop `hd`,
+  Raise that limit, use `--timeout 500` or less, or run `hd` in the background, and add `--out <file>`. If you stop `hd`,
   the target stops too, the work is lost and the quota is used. On POSIX use SIGTERM: after SIGKILL the target keeps running.
   On Windows a helper process of the target can keep running.
 - Tell the operator which target and model did the work, and the usage.

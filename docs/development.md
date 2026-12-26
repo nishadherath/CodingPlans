@@ -18,7 +18,11 @@ src/dispatch/guard.mjs                   the depth guard
 src/dispatch/resolve.mjs                 find the program of a target, choose by version
 src/dispatch/parse.mjs                   shared output helpers (denied actions, usage limit, redaction)
 src/dispatch/harnesses/                  one adapter for each target, and the registry (index.mjs)
+src/dispatch/logs.mjs                    the log folder of the user, and its cleanup
+src/dispatch/usage.mjs                   the use record and `hd usage`
 src/util/exec.mjs                        start a process, time limit, stop the process tree
+src/util/windows-tree.mjs                stop a process tree on Windows with process snapshots
+.github/workflows/test.yml               the unit tests on Linux, macOS and Windows
 bin/harness-dispatch.mjs                 entry point of `hd` in this repository
 scripts/install-skill.mjs                the installer
 scripts/build-dist.mjs                   the bundler

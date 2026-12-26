@@ -15,7 +15,7 @@
 
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const SKILL_NAME = "harness-dispatch";
@@ -105,6 +105,16 @@ const exists = (path) => {
 };
 
 /**
+ * The command that installs the folder of one target.
+ * A `--home` of this run is part of it: without it, the command would write to
+ * the real home folder. The path of this script is for the folder of the caller.
+ */
+export function installCommand(id, home) {
+	const path = relative(process.cwd(), fileURLToPath(import.meta.url)).replaceAll("\\", "/");
+	return `node ${path.includes(" ") ? `"${path}"` : path} --target ${id} --apply${home === undefined ? "" : ` --home "${resolve(home)}"`}`;
+}
+
+/**
  * Decide what to do for each target. This function reads the file system and
  * changes nothing.
  *
@@ -113,6 +123,7 @@ const exists = (path) => {
  *
  * @returns {Array<{ id: string, action: string, dest: string, serves: string[], note: string }>}
  *   action: copy | replace | remove | skip | none
+ *   absent: true when the step is a skip because the harness folder does not exist.
  */
 export function plan({ home, targets, uninstall }) {
 	const explicit = targets.length > 0;
@@ -121,7 +132,8 @@ export function plan({ home, targets, uninstall }) {
 	return selected.map((target) => {
 		const dest = join(home, ...target.skills, SKILL_NAME);
 		const step = (action, note) => ({ id: target.id, action, dest, serves: target.serves, note });
-		if (!explicit && !exists(join(home, ...target.root))) return step("skip", "harness folder not found");
+		// `absent` marks the one skip that `--target` overrides.
+		if (!explicit && !exists(join(home, ...target.root))) return { ...step("skip", "harness folder not found"), absent: true };
 		const present = existsSync(dest);
 		const ours = present && existsSync(join(dest, MARKER));
 		if (uninstall) {
@@ -247,6 +259,9 @@ export function main(argv, io = {}) {
 	const past = { copy: "copied", replace: "replaced", remove: "removed" };
 	// The plan names the harnesses that read each folder, so the operator sees the reason for it.
 	const readers = (step) => `  (read by ${step.serves.join(", ")})`;
+	// A skipped folder is not a dead end: the line names the command that installs
+	// there. The command ends the line, so that the operator can copy it.
+	const howTo = (step) => (step.absent && !options.uninstall ? `. To install there: ${installCommand(step.id, options.home)}` : "");
 
 	if (!options.apply) {
 		out(`Dry run. Home folder: ${home}\n`);
@@ -254,7 +269,7 @@ export function main(argv, io = {}) {
 			out(
 				verb[step.action]
 					? `  would ${verb[step.action]}  ${step.id}  ${step.dest}${readers(step)}\n`
-					: `  ${step.action.padEnd(11)} ${step.id}  ${step.note}${readers(step)}\n`,
+					: `  ${step.action.padEnd(11)} ${step.id}  ${step.note}${readers(step)}${howTo(step)}\n`,
 			);
 		}
 		out("No file was changed. Add --apply to make these changes.\n");
@@ -269,7 +284,7 @@ export function main(argv, io = {}) {
 			code = 1;
 		} else if (past[result.action]) out(`  ${past[result.action].padEnd(8)} ${result.id}  ${result.dest}${readers(result)}\n`);
 		else {
-			out(`  ${result.action.padEnd(11)} ${result.id}  ${result.note}${readers(result)}\n`);
+			out(`  ${result.action.padEnd(11)} ${result.id}  ${result.note}${readers(result)}${howTo(result)}\n`);
 			if (result.action === "skip" && result.note.startsWith("exists")) code = 1;
 		}
 	}

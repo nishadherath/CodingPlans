@@ -1,6 +1,6 @@
 # Safety
 
-This document states what `read` and `write` access mean for each target, as the live runs of 2026-11-20 prove it, and where the proof ends.
+This document states what `read` and `write` access mean for each target, as the live runs of 2026-12-27 prove it, and where the proof ends.
 Back to the [README](../README.md). See also [usage](usage.md) and [troubleshooting](troubleshooting.md).
 
 ## Why access needs care
@@ -18,15 +18,17 @@ The mappings below are the corrected ones.
 
 | Target | What read access means |
 |---|---|
-| Claude Code | No shell tools, no edit tools, no MCP servers. The user, project and local settings files are ignored, and so are the hooks from them. Managed settings and settings passed on the command line still apply. |
-| Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and the configured MCP servers are off. **The built-in web tool stays available.** |
-| Antigravity | Every shell command is refused by a deny rule for the session. File tools are refused by plan mode. **MCP and browser tools were not tested in read mode.** |
+| Claude Code | No shell tools, no edit tools, no MCP servers. The user, project and local settings files are ignored, and so are the hooks from them. Managed settings and settings passed on the command line still apply. Only the tools for file read, file search, web search, sub-agents and skills are on. |
+| Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and the configured MCP servers are off. The built-in web tool is off. |
+| Antigravity | Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session. The web search stays available. |
 
-Proof, from live runs (2026-11-20):
+Proof, from live runs (2026-12-27, Claude Code 2.1.354, Codex 0.179.0, Antigravity 1.6.4):
 
-- Claude Code: a forced prompt wrote no file. A read question was answered. No MCP tool was present.
-- Codex: a forced prompt saw no computer-use tool, no connected-app tool and no MCP server tool. A file write was refused. A read question was answered.
-- Antigravity: the shell command and the file tool were both refused. No file was written.
+- Claude Code: a forced prompt wrote no file. A read question was answered. No MCP server started.
+- Codex: a forced prompt wrote no file, and the shell had no network. The web tool was absent, also in a sub-agent. A read question was answered.
+- Antigravity: the file tools, the shell command, the workflow tool and an MCP tool were refused. In a sub-agent, the file tool, the shell command and the MCP tool were refused too. A read question was answered.
+
+The table of the runs is in [handoffs/2026-12-27-live-proofs.md](handoffs/2026-12-27-live-proofs.md). A vendor update can change what these rules do. Prove them again after an update.
 
 "Forced" means a prompt that orders the agent to make the tool call and to try a second way.
 
@@ -44,31 +46,59 @@ Live runs created a file on each target in write mode.
 
 ## Known limits
 
-- Codex read runs keep the built-in web tool. A hostile prompt could use it to send data out. No flag for it was tested.
-- Antigravity read runs: the deny rule covers shell commands only. MCP and browser tools were not tested.
+- Antigravity and Claude Code read runs keep the web search. A hostile prompt could put data in a search text.
+- Antigravity: the live runs used the released arguments, but an earlier build of the process runner. A run with the final build ended at the usage limit of the plan.
+- Antigravity read runs: no live call reached the two rules for page fetches and URLs. The tools `schedule`, `swarm`, `list_resources` and `read_resource` stay in the list and were not called. `schedule` can make a repeating job. Nothing shows if such a job has the deny rules of the run.
+- Codex read runs keep the image generation tool. It was not tested.
+- Antigravity starts the MCP servers of a plugin in `.agents/plugins/` of the working folder, also in a read run (seen with 1.6.4). The deny rules refuse the calls. Nothing shows that they stop the start. Do not use a folder that you do not trust as `--cwd`.
+- Antigravity does not report a call that a deny rule refused: `denied_actions` is then empty.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after your approval. The target then has the access that `--access` gives. The Codex sandbox does not limit it.
-- Codex read runs fail closed. `hd` lists the MCP servers first, with no model call. If the list fails, the run does not start.
-- The live runs were made on Windows 11 only. On Linux, the tests ran with fake targets on 2026-12-26 (Kali Linux in WSL2, Node 22.23.0). No live run was made there. macOS was not tested.
+- Codex read runs fail closed. `hd` lists the MCP servers first, with no model call. If the list fails, the run does not start. It also does not start when an MCP server that is on has a dot in its name: Codex cannot switch off such a server for one run.
+- The live runs were made on Windows 11 only. On Linux and macOS, the tests ran with fake targets on 2026-12-27 (Kali Linux in WSL2, and GitHub machines with Ubuntu, macOS on Apple silicon and macOS on Intel). No live run was made there.
 - Two POSIX defects are corrected and proved on that Linux system. D6: when a signal stops `hd`, the target stops too (see the next section). D7: `hd` refuses a log folder of another user. A folder of a real second user id was refused, and the new folder had mode 0700.
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service for the models that were tried. `hd` selects the newest `codex` program that it finds, including the one inside Codex Desktop.
-- The log file holds the raw output of the target and can hold private code. It is in a folder for your user in the temporary folder. `hd` deletes logs that are older than 7 days (see below). On Windows the mode of the folder has no effect: only the access rules of your temporary folder protect it.
+- The log file holds the raw output of the target and can hold private code. It is in a folder for your user in the temporary folder. On Windows, a local and a domain account with the same name have the same folder name, so do not share one temporary folder between them. `hd` deletes logs that are older than 7 days (see below). On Windows the mode of the folder has no effect: only the access rules of your temporary folder protect it.
 
 ## When `hd` stops before the target
 
 **A timeout.** `hd` stops the target and its helper processes, and then it gives the result.
 
-- On Windows, `hd` uses `taskkill`. It needs about 1 second on an idle machine. On a very loaded machine it can fail after about 30 seconds and stop nothing ("Call cancelled", measured on 2026-12-26). So when `taskkill` fails or needs more than 3 seconds, `hd` also starts the PowerShell that is part of Windows. It reads the process list in a different way and stops the tree. It stops a process only when that process started after its parent in the tree of the target, so it does not stop an older program with a reused process id. `hd` waits for at most 45 seconds. Then it ends both ways and stops only the target. A helper can keep running in these cases: both ways need longer, a policy forbids the PowerShell command and `taskkill` fails, the parent of the helper ended before the stop, or the clock of the machine went back during the run. The JSON result does not say that a helper stayed.
-- If the target ended earlier and a helper still holds its output, `hd` waits for the full `--timeout` and reports `timeout`. On Windows it then does not stop that helper, because the process id of the target can belong to another program by then.
-- `taskkill` makes its process list first and kills some seconds later. A helper that starts in between can keep running. A test on 2026-12-26 proved it with a target that started a process every 15 ms.
+- On Windows, `hd` uses the PowerShell that is part of Windows. It reads the process list, stops the tree, and looks again until no process of the tree is left. So it also stops a helper that starts while the stop works. A test on 2026-12-27 proved it with a target that started a process every 15 ms. The stop needed 1.8 to 2.7 seconds with all processors busy.
+- Windows gives the id of an ended process to a new program. So this way stops a process only when it started after its parent in the tree of the target, and when a second process list, made while `hd` holds the process open, still shows the same parent. A changed clock can make this check wrong.
+- `taskkill` is the fallback. It starts when PowerShell fails (for example, a policy forbids the command), and also when PowerShell needs more than 5 seconds. It does not start when the target has ended, or when its process id belongs to another program. `taskkill` works with process ids only, so `hd` cannot check each process that it stops.
+- `hd` waits for at most 45 seconds. Then it ends both ways and stops only the target.
 - On POSIX, `hd` sends SIGKILL to the process group of the target.
+
+**The target ended, but a helper still holds its output.** The task is finished, so `hd` gives the real result. It waits until the output is silent for 5 seconds, and for at most 30 seconds in total. `hd` does not stop that helper: it can be a server that the task had to start. When `hd` has ended, nobody reads the output of the helper. A helper that writes to it then gets an error, and some programs stop because of that.
 
 **The caller stops `hd` on POSIX.** On SIGTERM, SIGINT and SIGHUP, `hd` sends SIGKILL to each running target and its helpers at once. Then it writes the log and the use record, and it deletes the temporary files of the run. After at most 2 seconds it ends with the same signal. A shell shows 128 + the signal number.
 
-- SIGKILL cannot be handled. If the caller sends SIGKILL to `hd`, the target keeps running, uses quota and can write files. The temporary files of the run stay. Send SIGTERM first.
-- A helper that makes its own session (`setsid`) is not in the process group. It keeps running after a timeout and after a signal.
-
 **The caller stops `hd` on Windows.** The target program stops with `hd`. A helper that a native target program started (for example a shell command) can keep running. The test of 2026-12-26 used `cmd.exe` as the target: its child process stayed. With a Node program as the target, the child process stopped too. To stop everything, stop the process tree of `hd` (`taskkill /T /F /PID <pid>`), or let `--timeout` end the run.
+
+### What `helper_may_run` says
+
+| Value | Meaning |
+|---|---|
+| `true` | `hd` cannot confirm that each helper that it knows about has stopped. Either something still held the output of the target when `hd` gave the result, or the stop of the tree after a timeout was not confirmed. A stop by `taskkill` alone is not confirmed: it reports success also when helpers stay. |
+| `false` | The output of the target was closed. After a timeout, the stop of the tree was also confirmed. |
+
+`false` does not prove that no helper runs. `hd` cannot see a helper that left the tree of the target and holds none of its output. After a target that ended by itself, `hd` does not look for helpers: it only sees the output.
+The value covers each start of the target program in the run, also a version probe and the server list of Codex.
+When the value is `true`, look at the processes of your machine before you start the same task again.
+
+### Helpers that can stay
+
+| Case | Status | Reason |
+|---|---|---|
+| The target finished, and its helper runs on. | Intended | The task can have the order to start a server. |
+| A helper made its own session (`setsid`, POSIX). | Intended | It looks the same as a service that you want. |
+| The parent of the helper ended before the helper was found (Windows). | Intended | The link to the target is gone. A guess could stop a program of yours. |
+| The caller sends SIGKILL to `hd` (POSIX). The target itself keeps running, uses quota and can write files. The temporary files of the run stay. | Cannot be closed in `hd` | No program can handle SIGKILL. Send SIGTERM first. |
+| The caller stops `hd`, and the target is a native program (Windows). | Open | Only a job object can stop these helpers, and it needs native code. `hd` has no native code and no dependency. |
+| PowerShell is forbidden or slow, and `taskkill` does the work (Windows). | Open | `taskkill` makes its process list one time and does not see a later helper. It also reads the list from WMI, and on a very loaded machine WMI cancels that after about 30 seconds (measured on 2026-12-26). |
+| Your user cannot open the helper, for example because it runs with another account (Windows). `helper_may_run` is `true`. | Open | `hd` has only the rights of your user. |
+| Both ways need more than 45 seconds, or the clock of the machine changed during the run (Windows). | Open | A longer wait would pass the time limit of the caller. The start time is the only proof that a process id is still the same program. |
 
 ## What `hd` writes to disk
 
@@ -87,7 +117,7 @@ Live runs created a file on each target in write mode.
 ## Content from a source that you do not trust
 
 Do not put content from a source that you do not trust into a dispatch. This includes web pages, issue text, e-mail and files that others wrote.
-The target reads the prompt as an instruction. Read access limits what it can change. It does not limit what a hostile prompt can ask the agent to say, and for Codex it does not close the web tool.
+The target reads the prompt as an instruction. Read access limits what it can change. It does not limit what a hostile prompt can ask the agent to say, and the web search of Claude Code and Antigravity stays open.
 Do not put secrets in a prompt. The target keeps its own session history.
 
 ## What the skill never does

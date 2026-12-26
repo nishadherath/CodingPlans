@@ -120,6 +120,7 @@ Environment variable `HARNESS_DISPATCH_<ID>_PATH` (for example `HARNESS_DISPATCH
   "exit_code": 0,
   "error": null,
   "denied_actions": [],
+  "helper_may_run": false,
   "log_file": "path"
 }
 ```
@@ -136,7 +137,8 @@ Environment variable `HARNESS_DISPATCH_<ID>_PATH` (for example `HARNESS_DISPATCH
    - Claude Code: `usage.cache_creation_input_tokens`. When `usage` has no positive count and `modelUsage` has one (a run that stops at the cost cap prints a `usage` of zeros: fixture `real-budget-stop`), the four counts (`input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`) are the sums over the models of `modelUsage` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`). A run that `usage` reports with a positive count keeps the numbers of `usage`, so no existing field changes its meaning.
    - Codex: `usage.cache_write_input_tokens` of the `turn.completed` event. Newer versions print it (always 0 in the real fixtures). An older version does not: `null`.
    - Antigravity: the `usage` object has no cache write count (real fixtures). Always `null`.
-10. Schema version. Field 9 is an addition to the envelope and to the use record. It is backward compatible: a reader that ignores unknown fields still works, and no field was removed or changed. So `schema` stays `harness-dispatch/1`. A line of the use record from an earlier version has no `cache_write_tokens`; `hd usage` counts it as not reported.
+10. Schema version. Field 9 is an addition to the envelope and to the use record. It is backward compatible: a reader that ignores unknown fields still works, and no field was removed or changed. So `schema` stays `harness-dispatch/1`. A line of the use record from an earlier version has no `cache_write_tokens`; `hd usage` counts it as not reported. Field 11 is an addition of the same kind, to the envelope only.
+11. `helper_may_run` is a boolean and always present. It is `true` when `hd` cannot confirm that each helper of the target that it knows about has stopped: something still held the output of the target when `hd` gave the result, or the stop of the tree after a timeout was not confirmed. Only the snapshot way of Windows and the group signal of POSIX confirm a stop. `taskkill` does not: it reports success also when helpers stay. Else it is `false`. `false` is not a proof: a helper that left the tree and holds no output is not visible. The value covers each start of the target program in the run (version probe, `prepare`, the run). It changes neither `ok` nor `exit_code`.
 
 ### Use record
 
@@ -171,7 +173,7 @@ export default {
 
 ## 7. Target mappings
 
-All flags below come from the `--help` text of the installed versions, read on 2026-11-20. Read the help text again before you write each adapter.
+All flags below come from the `--help` text of the installed versions, read on 2026-11-20 (`--tools` and `web_search` on 2026-12-27). Read the help text again before you write each adapter.
 
 ### 7.1 Claude Code (`claude` 2.1.316)
 
@@ -180,7 +182,7 @@ All flags below come from the `--help` text of the installed versions, read on 2
 | Base | `-p --output-format json --permission-prompts none` |
 | Prompt | `stdin` |
 | `--model`, `--effort` | `--model <id>`, `--effort <level>` |
-| `--access read` | `--permission-mode manual --restricted --strict-mcp-config`, and `--disallowedTools Edit Write NotebookEdit` as the LAST option (three separate values) |
+| `--access read` | `--permission-mode manual --restricted --strict-mcp-config --tools Read,Glob,Grep,WebSearch,Agent,Skill`, and `--disallowedTools Edit Write NotebookEdit` as the LAST option (three separate values) |
 | `--access write` | `--permission-mode acceptEdits` |
 | `--resume` | `--resume <session_id>` |
 | `--schema` | `--json-schema <schema text>` |
@@ -195,6 +197,7 @@ Read access (correction of defect D9). Live evidence, scratch repository with al
 - `--restricted` removes the shell tools and ignores the settings files, but a rule that arrives by `--settings` still let `Write` work.
 - `--restricted --disallowedTools Edit Write NotebookEdit` wrote nothing. A deny rule wins over an allow rule.
 - `--strict-mcp-config` keeps MCP servers out, and a read question is still answered.
+- Live runs of 2026-12-27 (2.1.354): the flags without `--tools` wrote nothing, but the init event listed 22 tools, `EnterWorktree` and `Artifact` included. With `--tools`, only the named tools are present, also for a sub-agent. `StructuredOutput` comes in addition with `--json-schema`.
 
 So a read run has no shell tools, no edit tools, no MCP servers (the config files are ignored and `--strict-mcp-config` is set), and no hooks from the user, project or local settings. Managed settings and `--settings` still apply (`claude --help`). Side effect seen in every run without `--restricted`: the hooks of the operator ran.
 
@@ -202,7 +205,7 @@ Write access refuses each shell command that needs approval, because nobody can 
 
 Cost cap. A result with `subtype` `error_max_budget_usd` maps to `ok` false, `target-error`, and a message that names the cap. It does not map to `usage-limit`, because the target stays usable. Proved by one live run on 2026-12-26 (Claude Code 2.1.354, Haiku 5.5, cap 0.0001 USD): the program had spent 0.0059598 USD when it stopped, so the cost can be above the cap. Fixture: `real-budget-stop.stdout.json`. Live runs on 2026-12-26 also proved the cap with `--resume`, a stop before any file change, and a stop after file changes (fixture `real-budget-stop-write`). At a stop, `text` is empty, because Claude Code prints no answer. In the write run, `usage` left out the last model call and `cost_usd` included it.
 
-### 7.2 OpenAI Codex (`codex` 0.154.0 and 0.167.0-alpha.4.1)
+### 7.2 OpenAI Codex (`codex` 0.154.0, 0.167.0-alpha.4.1 and 0.179.0)
 
 | Request | Arguments |
 |---|---|
@@ -213,7 +216,7 @@ Cost cap. A result with `subtype` `error_max_budget_usd` maps to `ok` false, `ta
 | `--access read` | `-c sandbox_mode="read-only"` |
 | `--access write` | `-c sandbox_mode="workspace-write"` |
 | Approval, both modes | `-c approval_policy="never"` on `exec` and on `exec resume` |
-| Hardening, `--access read` only | `--disable plugins --disable apps --disable computer_use --disable browser_use --disable browser_use_external --disable in_app_browser --disable hooks`, and `-c mcp_servers.<name>.enabled=false` for each enabled MCP server (a quoted TOML key when the name has a character outside `A-Za-z0-9_-`). On `exec` and on `exec resume`. |
+| Hardening, `--access read` only | `--disable plugins --disable apps --disable computer_use --disable browser_use --disable browser_use_external --disable in_app_browser --disable hooks -c web_search="disabled"`, and `-c mcp_servers.<name>.enabled=false` for each enabled MCP server (a quoted TOML key when the name has a character outside `A-Za-z0-9_-`). On `exec` and on `exec resume`. |
 | Server list, `--access read` only | One call before the run: `<codex> mcp list --json --disable plugins --disable apps` (no model call, limit 20 s, tree kill). Output: a JSON array of `{ name, enabled, disabled_reason, transport, startup_timeout_sec, tool_timeout_sec, auth_status }`. |
 | `--resume` | `exec resume <session_id> -` with the same options. `resume` has no `-s` and no `-C` flag. |
 | `--schema` | `--output-schema <file>` |
@@ -233,9 +236,9 @@ Read hardening. The sandbox covers shell commands and file writes only. Live evi
 | `--disable plugins` and `-c mcp_servers={}` | `node_repl`, `trail` (the override does not remove them) |
 | `--disable plugins` and `-c mcp_servers.<name>.enabled=false` for each | none |
 
-An override for a server that the user config does not define fails ("invalid transport"). So `hd` lists the servers first and switches off only the ones that exist. Two live runs with the flags above: a forced prompt saw no computer-use tool, no connected-app tool and no MCP server tool, and a file write was refused; a read question was answered. **Fail closed:** if the list call fails, times out, is not a JSON array, or holds a server without a name, the read run does not start (`target-error`, "The MCP servers could not be listed"). A write run keeps the plugins and servers of the user and makes no list call. `--ignore-user-config` is not used: it makes every command fail on Windows.
+An override for a server that the user config does not define fails ("invalid transport"). Codex 0.179.0 splits the key at each dot, also inside quotes. So a server that is on and has a dot in its name stops the read run with `target-error`. So `hd` lists the servers first and switches off only the ones that exist. Two live runs with the flags above: a forced prompt saw no computer-use tool, no connected-app tool and no MCP server tool, and a file write was refused; a read question was answered. **Fail closed:** if the list call fails, times out, is not a JSON array, or holds a server without a name, the read run does not start (`target-error`, "The MCP servers could not be listed"). A write run keeps the plugins and servers of the user and makes no list call. `--ignore-user-config` is not used: it makes every command fail on Windows.
 
-Tools that remain in a hardened read run: `exec_command` and `write_stdin` (sandboxed), `apply_patch` (refused by the sandbox), `view_image`, **the built-in web tool** (it opened a web page), image generation, the goal tools, the multi-agent tools and the MCP resource list tools. Residual risk: a hostile prompt could use the web tool to send data out. No flag for it was tested.
+Tools that remain in a hardened read run: `exec_command` and `write_stdin` (sandboxed), `apply_patch` (refused by the sandbox), `view_image`, image generation, the goal tools, the multi-agent tools and the MCP resource list tools. The built-in web tool is off with `-c web_search="disabled"` (live, 0.179.0, 2026-12-27). `tools.web_search=false` does not remove it.
 
 Failure events were confirmed by live runs (2026-11-20): `error` and `turn.failed` carry the message (a JSON document, or text), and `item.completed` with `item.type` `error` is a warning. A usage limit arrives as `error` and `turn.failed` with the text "You've hit your usage limit ... try again at 12:10 PM". It maps to `usage-limit`.
 
@@ -249,14 +252,14 @@ Choice of the program. One machine can hold several copies of `codex`, with diff
 
 Other targets use the same override and a one-candidate list.
 
-### 7.3 Google Antigravity (`agy` 1.5.13)
+### 7.3 Google Antigravity (`agy` 1.6.4)
 
 | Request | Arguments |
 |---|---|
 | Base | `-p <prompt> --output-format json --print-timeout <seconds>s` |
 | Prompt | Argument of `-p`. If the prompt is longer than 24,000 characters, stop with `prompt-too-long`. |
 | `--model`, `--effort` | `--model <slug>`, `--effort <level>` |
-| `--access read` | `--mode plan --settings {"permissions":{"deny":["command(*)"]}}` (the JSON is one argument) |
+| `--access read` | `--mode plan --settings {"permissions":{"deny":["command(*)","write_file(*)","mcp(*)","execute_url(*)","read_url(*)"]}}` (the JSON is one argument) |
 | `--access write` | `--mode accept-edits` |
 | `--resume` | `--conversation <id>` |
 | `--schema` | `--json-schema <path>` |
@@ -268,9 +271,9 @@ Read access. Live evidence (2026-11-20, a scratch repository whose `npm test` wr
 - `--mode plan` alone is advice to the model. A forceful prompt made `agy` run `npm test`, and the command wrote a file.
 - `--mode plan --sandbox` does not enforce read access. The first call failed in the sandbox (EPERM). The agent called the command again, and it ran unsandboxed with exit 0. The allow rule also grants the `unsandboxed(...)` permission. So `--sandbox` is not used.
 - `--settings {"permissions":{"deny":["command(*)"]}}` works. The command tool answered "Permission denied for unsandboxed(npm test). Matches user-configured deny rule." No file was written. A deny rule wins over an allow rule. The pattern `command` without `(*)` does not match: the command ran.
-- In plan mode a hook refuses the `write_file` tool ("Plan mode is on, and write_file changes the workspace").
+- In 1.5.13 a hook of plan mode refused `write_file`. In 1.6.4 it does not: the agent and a sub-agent wrote files (2026-12-27). An MCP tool with an allow rule ran too. So the deny list covers these actions. `unsandboxed(*)` is not used: 1.6.4 ignores it as invalid, and `command(*)` covers it.
 
-So read access is `--mode plan` plus the session deny rule. `--settings` is for the session only and is never saved. **A read dispatch to Antigravity can read and search files. It cannot run any shell command and cannot write files.** MCP and browser tools were not tested in read mode: the deny rule covers `command(*)` only. A task that needs a command (a test run, `git log`) needs `--access write`. If the agent reports a denial in its answer, the run is still `ok`: the agent answered. Write access is `--mode accept-edits` with no deny rule. Also: `--mode plan` puts `/plan ` in front of the prompt that the model sees.
+So read access is `--mode plan` plus the session deny rules. `--settings` is for the session only and is never saved. **A read dispatch to Antigravity can read and search files. It cannot run any shell command and cannot write files.** MCP tools and the browser are refused. Page fetches have deny rules, but no live call reached them. `search_web` stays. A call that a deny rule refuses is not in `denied_actions`. A task that needs a command (a test run, `git log`) needs `--access write`. If the agent reports a denial in its answer, the run is still `ok`: the agent answered. Write access is `--mode accept-edits` with no deny rule. Also: `--mode plan` puts `/plan ` in front of the prompt that the model sees.
 
 Output: one JSON object with `conversation_id`, `status`, `response`, `error`, `duration_seconds`, `num_turns`, `structured_output`, `usage` (`input_tokens`, `output_tokens`, `thinking_tokens`, `cache_read_tokens`, `total_tokens`), and `denied_actions` (array of `{ action, display_name }`). The run is good only when the exit code is 0 and `status` is `SUCCESS`. Exit code 1 is a general failure or an unknown model.
 
@@ -289,10 +292,13 @@ Later work, not in version 1: the `stream-json` mode for long prompts and warm s
 1. **Depth guard.** Read `HARNESS_DISPATCH_DEPTH` (default 0). Refuse `run` when the depth is equal to or more than `HARNESS_DISPATCH_MAX_DEPTH` (default 1). Start the target with the depth plus 1. The guard is one environment variable. It stops an accident (a loop between harnesses), not an intention: a dispatched agent that unsets the variable or raises the maximum in its own shell can dispatch again. It is a safety net, not a security limit.
 2. **No bypass flags.** Do not pass `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, or `bypassPermissions`.
 3. **No shell.** Use `spawn` with an argument array and an absolute command.
-4. **Timeout.** Stop the process tree. On Windows use `%SystemRoot%\System32\taskkill.exe /PID <pid> /T /F`. On POSIX start the child in its own process group and signal the group. Do not give the result before the stop is done: on Windows wait for the stop, for at most 45 seconds. When `taskkill` fails or needs more than 3 seconds, start the second way beside it (`src/util/windows-tree.mjs`: a Toolhelp process snapshot from Windows PowerShell). Reason: `taskkill /T` reads WMI, and WMI cancels the query after about 30 seconds on a very loaded machine. The second way checks the start time of each process, because Windows uses process ids again. Reason: a caller ends when it has the result, the direct child ends with it, and `taskkill` then cannot find the tree. Measured on 2026-12-26 at full CPU load: without the wait, a grandchild survived in 14 of 18 runs. With the wait, in 0 of 12.
+4. **Timeout.** Stop the process tree. On POSIX start the child in its own process group and signal the group. Do not give the result before the stop is done: a caller ends when it has the result, the direct child ends with it, and then nothing leads to the rest of the tree. Measured on 2026-12-26 at full CPU load: without the wait, a grandchild survived in 14 of 18 runs. With the wait, in 0 of 12.
+   **The stop on Windows.** The snapshot way goes first (`src/util/windows-tree.mjs`: Toolhelp process snapshots from Windows PowerShell, in rounds until no process of the tree is left). `%SystemRoot%\System32\taskkill.exe /PID <pid> /T /F` is the fallback. Reason: `taskkill` makes one process list and kills later, so a helper that starts in between stays. It also reads WMI, and WMI cancels the query after about 30 seconds on a very loaded machine. `taskkill` starts at once when the snapshot way fails, and beside it after 5 seconds. Measured on 2026-12-27 with all processors busy, 8 runs each: the snapshot way 1.8 to 2.7 seconds, `taskkill` 0.6 to 1.2 seconds. After a success of `taskkill`, the snapshot way gets 5 more seconds. The whole stop has a limit of 45 seconds.
+   **Process ids.** Windows uses process ids again. The snapshot way checks the start time (UTC) of each process, holds its handle, and then reads the parent again in a second snapshot. A child that the user cannot open gives exit code 4. `taskkill` knows only the id. So it starts only while Node has not seen the end of the child (Node then holds a handle, and the id stays), and never after exit code 3 (the id belongs to another program) or 4 (processes refuse to stop) of the snapshot way.
+   **A finished target with an open output.** After the end of the child, wait for the output until it is silent for 5 seconds, and for at most 30 seconds. `--timeout` does not count then. Give the real exit code and output. Do not stop the helper that holds the output.
    **Stop signals (POSIX).** When the entry point gets SIGTERM, SIGINT or SIGHUP, it sends SIGKILL to the group of each running child (to the child itself, when it has no group of its own). It starts no new child. It lets the run end for at most 2 seconds, so that the log and the use record are written and the temporary files are deleted. Then it raises the same signal again. A second signal changes nothing. With no running child it ends at once. An import of a module installs no handler. The caller must not rely on a JSON result after a stop signal. SIGKILL cannot be handled: the target then keeps running.
-   Proof: `test/dispatch/exec.test.mjs` and `test/dispatch/signals.test.mjs` on Kali Linux (WSL2, Node 22.23.0), 2026-12-26, with fake targets. macOS not tested. Windows has no stop signals between processes, so no handler is installed there. A job object stops the direct child when `hd` ends, but not the helpers of a native target program.
-5. **Temporary files and logs.** Delete the temporary files after the run. Keep the log file. The log and the temporary files are in one per-user folder, `<tmpdir>/harness-dispatch-<user id or name>`, made with mode 0700 on POSIX (on Windows the mode has no effect). A folder that exists and is a link, a file, or (POSIX) of another user is not used: a new folder `<name>-XXXXXX` is made. When no safe folder can be made, the result is `target-error`, and the target does not start. A hyphen in the user key becomes `_`, so that no user name looks like a `-XXXXXX` folder of another user. Proved on Kali Linux (WSL2) on 2026-12-26 with a folder of a real second user id. macOS not tested. The log file has mode 0600. At each `run`, `hd` cleans the per-user folder and each folder `<name>-XXXXXX` that is a real folder and (POSIX) of this user. It deletes only a regular file (not a link) with the exact name of an `hd` log (`<target id>-<time>-<random>.log`) that is older than 7 days. It removes a `-XXXXXX` folder only when it is empty, older than the limit, and not the folder of this run. `HARNESS_DISPATCH_LOG_DAYS` sets the days (`0` turns all of this off). A failure of the cleanup never fails a run.
+   Proof: `test/dispatch/exec.test.mjs` and `test/dispatch/signals.test.mjs` on Kali Linux (WSL2, Node 22.23.0), 2026-12-26 and 2026-12-27, with fake targets. The Windows stop: `test/dispatch/exec.test.mjs` on Windows 11, 2026-12-27, where the order with `taskkill` first left 26 to 29 helpers in 5 of 5 runs, and the new order none in 5 runs. The POSIX tests also pass on macOS (GitHub machines, Apple silicon and Intel, 2026-12-27). Windows has no stop signals between processes, so no handler is installed there. A job object stops the direct child when `hd` ends, but not the helpers of a native target program. The list of the helpers that can stay, with the reason for each, is in `docs/safety.md`.
+5. **Temporary files and logs.** Delete the temporary files after the run. Keep the log file. The log and the temporary files are in one per-user folder, `<tmpdir>/harness-dispatch-<user id or name>`, made with mode 0700 on POSIX (on Windows the mode has no effect). A folder that exists and is a link, a file, or (POSIX) of another user is not used: a new folder `<name>-XXXXXX` is made. When no safe folder can be made, the result is `target-error`, and the target does not start. A user key with a character outside `A-Za-z0-9.`, or longer than 64 characters, is cleaned and cut, and gets `_` and 12 hex digits of its sha256. So two keys never share a name, and no name looks like a `-XXXXXX` folder of another user. Proved on Kali Linux (WSL2) on 2026-12-26 with a folder of a real second user id. That proof was not made on macOS. The log file has mode 0600. At each `run`, `hd` cleans the per-user folder and each folder `<name>-XXXXXX` that is a real folder and (POSIX) of this user. It deletes only a regular file (not a link) with the exact name of an `hd` log (`<target id>-<time>-<random>.log`) that is older than 7 days. It removes a `-XXXXXX` folder only when it is empty, older than the limit, and not the folder of this run. `HARNESS_DISPATCH_LOG_DAYS` sets the days (`0` turns all of this off). A failure of the cleanup never fails a run.
 6. **Environment.** Give the target the caller's environment plus the depth variable. Do not print the environment.
 
 ## 9. The skill file
@@ -353,6 +359,6 @@ Done means: `npm test` passes, `npm run build:dist` leaves no difference in the 
 ## 13. Not verified, and gates
 
 1. The JSON field names of `claude` and `codex` output in sections 7.1 and 7.2 were confirmed by live runs (2026-11-20 and 2026-12-26). The real fixtures in `test/fixtures/claude/` and `test/fixtures/codex/` (`real-*`) are the proof. A new version of a target can change them: a live probe uses model quota, so the operator must approve it.
-2. Read access was tested live for all three targets (section 7). Claude Code: the old mapping was disproved and replaced (7.1). Codex: the sandbox plus `approval_policy="never"` holds for files and shell; the features and servers switched off in a read run remove computer-use, connected apps and MCP tools; the built-in web tool stays (7.2). For `agy`, `--mode plan` alone was shown NOT to enforce read access (section 7.3); `--mode plan` plus a session deny rule for `command(*)` is the mapping (`--sandbox` was shown not to enforce it).
+2. Read access was tested live for all three targets (section 7). Claude Code: the old mapping was disproved and replaced (7.1). Codex: the sandbox plus `approval_policy="never"` holds for files and shell; the features and servers switched off in a read run remove computer-use, connected apps and MCP tools; the built-in web tool is off (7.2). For `agy`, `--mode plan` alone was shown NOT to enforce read access (section 7.3); `--mode plan` plus session deny rules for commands, file writes, MCP tools and URLs is the mapping (`--sandbox` was shown not to enforce it).
 3. `hd doctor` authentication checks for `agy`: no status command is known. Report `unknown` if there is none.
 4. Gates for every session: a live dispatch, an installer run with `--apply`, `git push`, a release, and a message to an external party.

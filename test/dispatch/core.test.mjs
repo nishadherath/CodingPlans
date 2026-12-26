@@ -46,12 +46,19 @@ test("envelope has the fields and the order of the contract", () => {
 	const envelope = buildEnvelope({ harness: "codex", text: "hi" });
 	assert.deepEqual(Object.keys(envelope), [
 		"schema", "ok", "harness", "model", "effort", "access", "session_id", "text", "structured",
-		"truncated", "usage", "cost_usd", "duration_ms", "exit_code", "error", "denied_actions", "log_file",
+		"truncated", "usage", "cost_usd", "duration_ms", "exit_code", "error", "denied_actions", "helper_may_run", "log_file",
 	]);
 	assert.equal(envelope.schema, "harness-dispatch/1");
 	assert.deepEqual(Object.keys(envelope.usage), ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "total_tokens"]);
 	assert.equal(envelope.ok, true);
 	assert.equal(envelope.exit_code, 0);
+});
+
+test("helper_may_run is a boolean in each envelope, and only true means true", () => {
+	assert.equal(buildEnvelope({}).helper_may_run, false);
+	assert.equal(errorEnvelope("usage", "x").helper_may_run, false);
+	assert.equal(errorEnvelope("timeout", "x", { helper_may_run: true }).helper_may_run, true);
+	assert.equal(buildEnvelope({ helper_may_run: "yes" }).helper_may_run, false);
 });
 
 test("a usage field that the target does not report is null, never estimated", () => {

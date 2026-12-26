@@ -1,0 +1,45 @@
+# Why: the operator has no Mac, so this workflow is the way to test macOS.
+# It also runs the unit tests on a clean Linux machine and a clean Windows
+# machine. The tests start no model. No runner has `claude`, `codex` or `agy`
+# signed in, and this file does not set CODING_PLANS_LIVE.
+name: test
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      # Each system must report its own result.
+      fail-fast: false
+      matrix:
+        # Two Mac runners: Apple silicon and Intel. A job that gets no runner in 15 minutes
+        # fails with no test result (seen two times for Apple silicon on 2026-12-27).
+        os: [ubuntu-latest, macos-latest, macos-26-intel, windows-latest]
+        node: ["22"]
+        include:
+          # The newest Node shows a change of Node before users meet it.
+          - os: ubuntu-latest
+            node: latest
+    steps:
+      # A full commit SHA cannot move. A tag can.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # No step needs the token after the checkout.
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          # No cache: the package has no dependencies, so there is no `npm ci`.
+          package-manager-cache: false
+      - run: npm test
+      - run: npm run check:bundles

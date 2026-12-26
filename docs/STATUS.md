@@ -1,6 +1,6 @@
 # Live status
 
-Last update: 2026-12-27, for the Linux run of release 0.4.1, by the maintainer session (`claude-opus-5-6`). The update before this one was on 2026-12-26 (release 0.4.1).
+Last update: 2026-12-27, for release 0.5.0 (the test gaps and known limits of 0.4.1), by the maintainer session (`claude-opus-5-6`). The update before this one was the same day (the Linux run of 0.4.1).
 
 The hub session updates this file at each handoff and at each gate. Section 6 of `AGENTS.md` gives the rules.
 
@@ -12,13 +12,13 @@ Start with the [README](../README.md). The specification is [design/harness-disp
 
 ## Current state
 
-- **Release:** `0.4.1` on `main`, tag `v0.4.1` (2026-12-26). The tags `v0.4.0`, `v0.3.1` and `v0.3.0` are the releases before it. Tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit are new.
+- **Release:** `0.5.0` on `main`, tag `v0.5.0` (2026-12-27). The tags `v0.4.1`, `v0.4.0`, `v0.3.1` and `v0.3.0` are the releases before it. Tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit are new. **Versions up to 0.4.1 have a security fault with Antigravity 1.6.4: a read run can write files.**
 - **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The repository is version 0.4.1. The four installed copies are version 0.4.1 too.
 - **Work in progress:** none. The stages P0, P2, P3, P4 and P5 of the analysis are not approved.
 - **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. No part of that work is approved.
 - **Optimization plan:** [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) names the skills that lower the cost of the work, gives a model and effort policy, and proposes the stages O0 to O6. The operator approved its stages on 2026-12-26. Results: [analysis/2026-12-26-o-stage-results.md](analysis/2026-12-26-o-stage-results.md) (baseline, prompt audit, listing cost, model and effort table). The acceptance review is [dispatch/2026-12-26-acceptance.md](dispatch/2026-12-26-acceptance.md).
-- **Targets on 2026-12-06:** Claude Code 2.1.316 and Codex 0.167.0-alpha.4.1, the same versions as the proof. **Antigravity is 1.5.23, and the proof is for 1.5.13.** The read mapping of Antigravity is not proved for 1.5.23.
-- **Tests:** 283 tests. Windows: 267 pass, 0 fail, 16 skipped. Linux (Kali in WSL2, Node 22.23.0): 266 pass, 0 fail, 17 skipped, on commit `f9377f6`, which has the code of the tag `v0.4.1`. Eight skips are the opt-in live tests of the legacy tool. The others need the other system. The bundles are current. Checked on Windows on 2026-12-26, on a machine at 100 percent CPU, and on Linux on 2026-12-27. `npm run test:quiet` prints about 300 bytes for a passing run.
+- **Targets on 2026-12-27:** Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.6.4. These are the versions of the proof.
+- **Tests:** 321 tests. Windows 11: 304 pass, 0 fail, 17 skipped. Linux (Kali in WSL2) and macOS (GitHub machines, Apple silicon and Intel): 294 pass, 0 fail, 27 skipped on each. Node 22, commit `f2d7105`. Eight skips are the opt-in live tests of the legacy tool. The others need the other system. The workflow `.github/workflows/test.yml` runs the tests at each push to `main` and at each pull request. `npm run test:quiet` prints about 300 bytes for a passing run.
 
 ## Install record
 
@@ -53,15 +53,15 @@ No allow rule for `node` was added to any harness. Antigravity and the Claude Co
 
 ## Proof state
 
-All live runs were on Windows 11 on 2026-11-20. The evidence is in [handoffs/2026-11-20-h3-live-verification.md](handoffs/2026-11-20-h3-live-verification.md).
+All live runs were on Windows 11. The first five rows were proved again on 2026-12-27 with 16 runs on Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.6.4: [handoffs/2026-12-27-live-proofs.md](handoffs/2026-12-27-live-proofs.md). The first proof was on 2026-11-20: [handoffs/2026-11-20-h3-live-verification.md](handoffs/2026-11-20-h3-live-verification.md). The last row is from 2026-11-20 and 2026-11-21.
 
 | Item | Claude Code | Codex | Antigravity |
 |---|---|---|---|
 | Dispatch through `hd run` | Proved | Proved | Proved |
 | `--resume` | Proved | Proved | Proved |
-| `--schema` | Proved | Mechanism proved. The low-cost test model gave a wrong answer text. | Proved |
+| `--schema` | Proved | Proved | Proved |
 | `--access write` | Proved | Proved | Proved |
-| Read access is enforced (a forced write wrote no file) | Proved | Proved for files and shell. Plugins, connected apps, computer-use and MCP servers are off. | Proved |
+| Read access is enforced (a forced write wrote no file) | Proved. Only the tools on the allow list are present. | Proved for files, shell and the web tool. | Proved with the deny rules of 0.5.0. The mapping of 0.4.1 failed. |
 | Test dispatch through an **installed** copy of the skill | Proved (version 0.2.2, `claude-haiku-5-5`) | Proved (version 0.2.1, `gpt-5.6-luna`) | Proved (version 0.2.1, default model) |
 
 In each test dispatch through an installed copy, the target read two files and gave the exact three lines that the repository holds. No file changed.
@@ -81,18 +81,18 @@ Callers:
 
 The user document for these limits is [safety.md](safety.md).
 
-- Codex read runs keep the built-in web tool.
-- Antigravity read runs: MCP and browser tools were not tested.
+- Antigravity and Claude Code read runs keep the web search. Codex read runs keep the image generation tool.
+- Antigravity starts the MCP servers of a plugin in the working folder, also in a read run. Do not use a folder that you do not trust. No live call reached the rules for page fetches and URLs.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after approval.
-- Live runs were made on Windows 11 only. The test suite passes on Linux too (Kali in WSL2, Node 22.23.0, 2026-12-27), with fake targets. macOS is not tested.
-- A helper process of a target can keep running in some cases, for example: it starts while `taskkill` works, its parent ended before the stop, `hd` is killed on Windows, or it makes its own session on POSIX. See [safety.md](safety.md#when-hd-stops-before-the-target).
+- Live runs were made on Windows 11 only. The test suite passes on Linux and macOS too, with fake targets.
+- A helper process of a target can keep running in some cases. [safety.md](safety.md#helpers-that-can-stay) names each case, its status (intended or open) and its reason. The field `helper_may_run` of the result says when `hd` cannot confirm the stop.
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service. The skill selects the newest `codex` program that it finds.
 - OpenCode finds the skill in two folders and writes one warning about the duplicate name.
-- The default installer run skips the shared folder when `~/.agents` does not exist. Name a harness with `--target` in that case.
+- The default installer run skips the shared folder when `~/.agents` does not exist. The skip line names the command that installs there.
 - The public repository was replaced on 2026-11-21 by a new one that holds only the clean history. A clone from before that day holds the old data and cannot merge with the new history. See [handoffs/2026-11-21-h7-public-repository-check.md](handoffs/2026-11-21-h7-public-repository-check.md).
-- The live proofs are for the target versions of 2026-11-20. Nothing proves a mapping again after a vendor update (findings F1 and F2 of the analysis).
-- Review gaps: the hub reviewed the Codex read hardening (part 3), the user documents and the installer change of stage H6. No separate acceptance session read them.
+- The live proofs are for the target versions of 2026-12-27. Nothing proves a mapping again after a vendor update (findings F1 and F2 of the analysis). The update of Antigravity from 1.5.13 to 1.6.4 broke the read mapping, so this limit is real.
+- Four small limits from the acceptance of 0.5.0 stay by decision ([report](dispatch/2026-12-27-acceptance-limits.md)). F13: a target that ends by itself during the stop is a `timeout`, and the message says that the log can have the answer. F14: Codex cannot switch off an MCP server with a dot in its name, so the read run does not start. F15: a local and a domain account with one name share a log folder name. F17 (POSIX): a stop signal in the wait for output can reach a new owner of the process group id, after all ids were used one time.
 
 ## Open work
 
@@ -100,17 +100,14 @@ None of this work is approved. The analysis of 2026-12-06 proposes an order for 
 
 | Item | Needs |
 |---|---|
-| A new proof of the Antigravity read mapping on version 1.5.23 | The operator: it is a live run |
 | Allow rules for `node` in Antigravity and in the Claude Code CLI | The operator: it changes permission settings |
-| The Codex built-in web tool in read mode | A flag that removes it, and a live test |
 | The dispatch targets ZCode, OpenCode and Cline | An adapter for each. Cline and ZCode have a headless command. OpenCode has only the desktop app on this machine. |
 | `stream-json` sessions for Antigravity (long prompts, warm sessions) | Not planned |
 | Decision G of the optimization plan: switch off the connectors that no stage uses, for this folder. The listings are over the 10 percent threshold (section 3 of the results report). | The operator: it changes app settings. Measure with `/context` before and after. |
 | Stage O5, part 3: new cheap dispatch targets (Cline, ZCode) | The proof method of stage P3 of the analysis, and the operator's approval of P5 |
 | The prompt audit findings A6, A8, A9 and A10 of the results report (repeated persona lines, a critic line with no test, ASD-STE100 for chat, one example model id). The operator chose on 2026-12-26: A7 removed, A9 kept, A6 and A8 left. | None. Decided. |
-| A target process that starts while `taskkill` works can keep running (Windows) | A Windows job object needs native code or a helper program. No runtime dependency is allowed now. |
-| Findings F7 (part) and F8 of the acceptance of 0.4.1 ([report](dispatch/2026-12-26-acceptance-open-items.md)): no test for the 45 second limit of the stop on Windows, for a slow `taskkill` beside the second way, or for a policy that forbids `Add-Type`; two Windows user names such as `a-b` and `a_b` share one log folder name when they share one `TEMP` | A later fix |
-| When a target ends and a helper holds its output, `hd` waits for the full `--timeout` and reports `timeout` for a finished task (finding F2 of the same report, the part that stays) | A design choice: how long to wait after the end of the target |
+| One successful Antigravity read run with the build of 0.5.0, with a forced page fetch | The quota of the plan (reset on 2026-12-27). One of the 6 approved runs is left for it. |
+| Windows: when a caller stops `hd` and the target is a native program, its helpers can stay | A job object. It needs native code or a helper program, and no runtime dependency is allowed now. |
 | Stages P0 (decisions A to D of the analysis), P2 to P5 | The operator: approval of each stage and each decision |
 | The legacy Cline provider repair | Deferred. The defect list is in [analysis/2026-11-20-project-assessment.md](analysis/2026-11-20-project-assessment.md), section 4. The analysis of 2026-12-06 proposes to move the tool out of `main` (decision B). |
 
@@ -139,6 +136,7 @@ A live dispatch or live test, an installer run with `--apply`, a real `fix` run 
 | Decisions of the operator, 2026-12-26, release 0.3.1 | Applied: findings A1, A2, A4, A5 in `AGENTS.md`. The advice for Claude Code CLI is now a rule for the script path, tested with headless runs. Live proof: the cap stops write mode and a resumed run. Decision G (switch off unused connectors) is the operator's action in the app: `/mcp`, then measure with `/context`. | [CHANGELOG.md](../CHANGELOG.md) |
 | Release 0.4.0, 2026-12-26 | Stage P1 and `cache_write_tokens` by the dispatch plan (pieces Q1 source, Q2 skill and installer, Q3 acceptance by Opus 5.6 at `high`). Probe retry and the state `slow`, logs in a folder for each user with a cleanup, `usage.cache_write_tokens`, `install-skill.mjs --check`, a version test, honest depth-guard text, stale statements corrected. The acceptance found that the log cleanup used another folder than the writer (fixed, with a test). The operator also removed the UI/UX sentence of `AGENTS.md`. | [dispatch/2026-12-26-p1-f2.plan.json](dispatch/2026-12-26-p1-f2.plan.json), [handoffs/2026-12-26-p1-f2.md](handoffs/2026-12-26-p1-f2.md), [CHANGELOG.md](../CHANGELOG.md) |
 | Release 0.4.1, 2026-12-26 | The seven open items of 0.4.0 by the dispatch plan (S1 `doctor`, logs, `--check` and tests; S2 the process stop, POSIX signals and the race; S3 acceptance by `claude-fable-5-2` at `xhigh`). One live run proved the cost cap after file changes. D6 and D7 are corrected and proved on Linux. The race hid a product fault: `hd` could end before `taskkill`. A second fault was found after the acceptance: `taskkill` can fail on a very loaded machine, so a second way to stop the tree was added and reviewed by `claude-fable-5-2`. | [dispatch/2026-12-26-open-items.plan.json](dispatch/2026-12-26-open-items.plan.json), [handoffs/2026-12-26-open-items.md](handoffs/2026-12-26-open-items.md), [CHANGELOG.md](../CHANGELOG.md) |
+| Release 0.5.0, 2026-12-27 | The test gaps and known limits of 0.4.1 by the dispatch plan (P1 the stop on Windows and `helper_may_run`; P2 log folder names, installer, GitHub workflow; P3 live proofs and the read mappings; P4 acceptance by `claude-fable-5-2` at `high`). P3 found the security fault of 0.4.1 with Antigravity 1.6.4. The acceptance gave 17 findings (0 high, 2 medium, 15 low): 13 are corrected, and F13, F14, F15 and F17 stay as limits with a message, a check or a text. It also reviewed the three parts of the old review gap. 21 live runs in total. macOS passes for the first time. |
 
 ## Measured cost
 

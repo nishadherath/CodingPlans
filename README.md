@@ -99,7 +99,7 @@ The full list of commands, flags, error codes and exit codes is in [docs/usage.m
 
 ## Targets and callers
 
-Proof state on 2026-11-20 and 2026-11-21. All live runs were on Windows 11.
+Proof state on 2026-12-27 for the targets (Claude Code 2.1.354, Codex 0.179.0, Antigravity 1.6.4) and on 2026-11-21 for the callers. All live runs were on Windows 11.
 
 | Role | Harness | State |
 |---|---|---|
@@ -116,10 +116,10 @@ The installer has four skill folders. They serve seven harnesses ([docs/install.
 
 ## Known limits
 
-- Codex read runs keep the built-in web tool.
-- Antigravity read runs: MCP and browser tools were not tested.
+- Antigravity and Claude Code read runs keep the web search. Codex read runs keep the image generation tool.
+- Antigravity starts the MCP servers of a plugin in the working folder, also in a read run. Do not use a folder that you do not trust.
 - Claude Code in write mode refuses each shell command that needs approval.
-- Live runs were made on Windows 11 only. The test suite passes on Linux too, with fake targets. macOS is not tested.
+- Live runs were made on Windows 11 only. The test suite passes on Linux and macOS too, with fake targets.
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service.
 
 The details are in [docs/safety.md](docs/safety.md).

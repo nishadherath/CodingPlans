@@ -102,8 +102,17 @@ export async function dispatch(request, overrides = {}) {
 async function runTask(request, deps, run) {
 	const startedAt = deps.now();
 	const base = { harness: request.to, model: request.model, effort: request.effort, access: request.access };
+	// A run can start the target more than once (a version probe, the server list of
+	// Codex). A helper of any of them counts, so the note is made at the one place
+	// that each start passes.
+	let helperMayRun = false;
+	const exec = async (...call) => {
+		const result = await deps.exec(...call);
+		if (result?.helperMayRun) helperMayRun = true;
+		return result;
+	};
 	const fail = (code, message, extra = {}) =>
-		errorEnvelope(code, message, { ...base, ...extra, duration_ms: deps.now() - startedAt });
+		errorEnvelope(code, message, { ...base, helper_may_run: helperMayRun, ...extra, duration_ms: deps.now() - startedAt });
 
 	// Rule 1 of section 8. This runs first, so a loop stops before any other work.
 	const depth = checkDepth(deps.env);
@@ -122,7 +131,7 @@ async function runTask(request, deps, run) {
 	}
 	if (!deps.isDirectory(request.cwd)) return fail("usage", `The working directory does not exist: ${request.cwd}`);
 
-	const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
+	const found = await diagnose(adapter, deps.env, { exec, versionCache: deps.versionCache });
 	if (found.state !== "ok") return fail(found.state, found.message);
 
 	// Temp files live in one folder for this run. The folder is deleted at the end.
@@ -152,7 +161,7 @@ async function runTask(request, deps, run) {
 			// An adapter can need a no-model call first (Codex read: the MCP server list).
 			// Its result goes into `ctx`, so that `buildInvocation` stays pure.
 			if (adapter.prepare) {
-				Object.assign(ctx, await adapter.prepare(request, { command: found.command, prefixArgs: found.prefixArgs, exec: deps.exec }));
+				Object.assign(ctx, await adapter.prepare(request, { command: found.command, prefixArgs: found.prefixArgs, exec }));
 			}
 			invocation = adapter.buildInvocation(request, ctx);
 		} catch (error) {
@@ -160,7 +169,7 @@ async function runTask(request, deps, run) {
 			throw error;
 		}
 
-		const result = await deps.exec(found.command, [...found.prefixArgs, ...invocation.args], {
+		const result = await exec(found.command, [...found.prefixArgs, ...invocation.args], {
 			cwd: request.cwd,
 			env: withDepth(deps.env),
 			timeoutMs: request.timeoutSec * 1000,
@@ -182,7 +191,7 @@ async function runTask(request, deps, run) {
 			return fail("not-startable", `${adapter.name} could not be started (${result.spawnError.code ?? "spawn error"}).`, after);
 		}
 		if (result.timedOut) {
-			return fail("timeout", `${adapter.name} did not finish within ${request.timeoutSec} seconds. hd stopped it. See docs/safety.md for a helper process that can stay.`, after);
+			return fail("timeout", `${adapter.name} did not finish within ${request.timeoutSec} seconds. hd stopped it.${result.code === 0 ? " It ended by itself during the stop, so its output in the log file can be complete." : ""}${helperMayRun ? " A helper process of the target can still run (helper_may_run). See docs/safety.md." : ""}`, after);
 		}
 
 		let parsed;
@@ -207,6 +216,7 @@ async function runTask(request, deps, run) {
 			usage: parsed.usage ?? undefined,
 			cost_usd: parsed.cost_usd,
 			denied_actions: parsed.denied_actions,
+			helper_may_run: helperMayRun,
 			error: parsed.ok === true ? null : { code: parsed.error?.code ?? "target-error", message: parsed.error?.message ?? "The target failed." },
 			...after,
 		});

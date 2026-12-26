@@ -162,6 +162,27 @@ test("a signal stops several children, in their own groups and not, and no new c
 	assert.equal(existsSync(late), false);
 });
 
+// The target has ended, and `execute` waits for the output that a helper holds.
+test("a signal during the wait for the output stops the helper in the group and ends hd", posixOnly, async (t) => {
+	const dir = sandbox(t);
+	const target = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(live(dir, "helper"))}], { stdio: ['ignore', 'inherit', 'inherit'] }).unref(); require('fs').writeFileSync(${JSON.stringify(join(dir, "target.pid"))}, String(process.pid));`;
+	const script = `
+		const { execute, withStopSignals } = await import(${JSON.stringify(execUrl)});
+		await withStopSignals(async () => {
+			const result = await execute(process.execPath, ["-e", ${JSON.stringify(target)}], { killTree: true, outputWaitMs: 60000, outputLimitMs: 60000 });
+			console.log(result.code, result.timedOut);
+		});`;
+	const run = start(t, node, ["--input-type=module", "-e", script]);
+	const [targetPid, helperPid] = await until(() => readPids(dir, ["target", "helper"]), "the target and its helper start");
+	await until(() => !alive(targetPid), "the target ends");
+	assert.equal(alive(helperPid), true);
+	run.child.kill("SIGTERM");
+	const result = await run.ended;
+	assert.equal(result.signal, "SIGTERM", result.stderr);
+	assert.equal(result.stdout.trim(), "0 false", "the target finished with its own code");
+	await until(() => !alive(helperPid), "the helper is gone", 5000);
+});
+
 test("a signal ends hd at once when no child runs", posixOnly, async (t) => {
 	const dir = sandbox(t);
 	// `withStopSignals` has its handlers when the task starts. The task waits for ever, as a read of stdin can.

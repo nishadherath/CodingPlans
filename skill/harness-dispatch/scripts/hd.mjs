@@ -11,6 +11,8 @@ import * as __imp_2_node_fs from "node:fs";
 const { accessSync, constants, existsSync, readdirSync, statSync, readFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync, appendFileSync, rmSync, writeFileSync } = __imp_2_node_fs;
 import * as __imp_3_node_os from "node:os";
 const { homedir, userInfo, tmpdir } = __imp_3_node_os;
+import * as __imp_4_node_crypto from "node:crypto";
+const { createHash } = __imp_4_node_crypto;
 
 let __ns_src_dispatch_parse_mjs;
 let __ns_src_dispatch_envelope_mjs;
@@ -204,7 +206,7 @@ __ns_src_dispatch_envelope_mjs = (() => {
 const { redact } = __ns_src_dispatch_parse_mjs;
 
 const SCHEMA = "harness-dispatch/1";
-const VERSION = "0.4.1";
+const VERSION = "0.5.0";
 
 /** Process exit code for each `error.code`. */
 const EXIT_CODES = {
@@ -292,6 +294,7 @@ function buildEnvelope(fields = {}) {
 		exit_code: exitCodeFor(error),
 		error,
 		denied_actions: normalizeDenied(fields.denied_actions),
+		helper_may_run: fields.helper_may_run === true,
 		log_file: fields.log_file ?? null,
 	};
 }
@@ -472,16 +475,17 @@ return { EFFORTS, ACCESS_MODES, DEFAULT_ACCESS, DEFAULT_TIMEOUT_SEC, DEFAULT_MAX
 // ======================================================================
 // src/util/windows-tree.mjs
 __ns_src_util_windows_tree_mjs = (() => {
-// Stop a process tree on Windows without WMI.
+// Stop a process tree on Windows with process snapshots.
 //
-// Why: `taskkill /T` reads the process list from WMI. On a very loaded machine
-// that query is cancelled after about 30 seconds ("ERROR: Call cancelled",
-// measured on 2026-12-26), taskkill stops nothing, and the helpers of a target
-// run on. The Toolhelp snapshot of kernel32 has no such limit. Node cannot call
-// it without native code, so the PowerShell that is part of Windows does it.
+// Why not `taskkill /T`: it makes one process list and kills later, so a helper
+// that starts in between runs on. And it reads the list from WMI: on a very loaded
+// machine that query is cancelled after about 30 seconds ("ERROR: Call cancelled",
+// measured on 2026-12-26), and taskkill stops nothing. The Toolhelp snapshot of
+// kernel32 is fast, so this program can look again after each round. Node cannot
+// call it without native code, so the PowerShell that is part of Windows does it.
 //
-// Why not only this way: PowerShell starts more slowly than taskkill, and a
-// policy can forbid `Add-Type`. So `killTree` uses it as the second way.
+// Why not only this way: a policy can forbid `Add-Type`, and PowerShell can start
+// slowly. So `killTree` keeps taskkill as the fallback.
 
 
 
@@ -514,62 +518,100 @@ public static int[] Pairs() {
  */
 const DONE = 42;
 
+/** Exit code: another program has the id of the root now. A stop by that id would hit it. */
+const FOREIGN_ID = 3;
+
+/** Exit code: after all rounds, processes of the tree still run. */
+const STILL_THERE = 4;
+
 /**
  * The PowerShell program. Exit code DONE: a snapshot shows no process of the tree.
+ * Exit code 1 is an error of PowerShell itself, for example a policy.
  *
- * Windows uses process ids again. Three rules keep other programs safe:
- *   - The root must have started while `execute` started it. Exit code 3: another
- *     program has its id now.
+ * Windows uses process ids again. Four rules keep other programs safe:
+ *   - The root must have started while `execute` started it. Else the exit code is
+ *     FOREIGN_ID.
  *   - Each other process must have started after its parent. Windows keeps the id
  *     of a parent that is gone, so an old program can point to an id that a new
- *     process of the tree has now.
+ *     process of the tree has now. When the root is already gone, its children must
+ *     have started before the program saw that. Later, the id can have a new owner.
+ *   - A process can end between the snapshot and the open, and its id can get a new
+ *     owner. So a second snapshot, after the open, must not show another parent.
  *   - The program holds a handle of each process from the check to its own end.
  *     Windows does not use an id again while a handle is open.
  * The program takes a new snapshot after each round, so it also finds a process
  * that the tree started in the meantime.
+ *
+ * The times are UTC: in the hour after the end of daylight saving time, a local
+ * time makes a child older than its parent.
+ *
+ * A child that this user cannot open is not stopped. When it stays in the list for
+ * ten rounds, the exit code is STILL_THERE. One round is not enough: a process that
+ * ends just now is in the list and cannot be opened. PowerShell gives `$null`, and no
+ * error, for the handle of such a process. So `Open-Held` compares with `$null`.
  */
 const PROGRAM = `$ErrorActionPreference = 'Stop'
 $root = ${"$"}{root}
-$from = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{from}).LocalDateTime.AddSeconds(-1)
-$to = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{to}).LocalDateTime.AddSeconds(1)
+$from = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{from}).UtcDateTime.AddSeconds(-1)
+$to = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{to}).UtcDateTime.AddSeconds(1)
 Add-Type -Namespace Hd -Name Snapshot -MemberDefinition '${SNAPSHOT}'
 function Open-Held($id) {
-	try { $process = [Diagnostics.Process]::GetProcessById($id); $null = $process.Handle; $null = $process.StartTime; return $process } catch { }
+	try { $process = [Diagnostics.Process]::GetProcessById($id); if ($null -ne $process.Handle -and $null -ne $process.StartTime) { return $process } } catch { }
 }
+function Get-Start($process) { return $process.StartTime.ToUniversalTime() }
 $held = @{}
 $start = @{ $root = $from }
+$rootEnd = [DateTime]::MaxValue
+$blockedRounds = 0
 $first = Open-Held $root
 if ($first) {
-	if ($first.StartTime -lt $from -or $first.StartTime -gt $to) { exit 3 }
+	if ((Get-Start $first) -lt $from -or (Get-Start $first) -gt $to) { exit ${FOREIGN_ID} }
 	$held[$root] = $first
-	$start[$root] = $first.StartTime
+	$start[$root] = Get-Start $first
 } else {
 	Start-Sleep -Milliseconds 100
 	$there = $true
 	try { $null = [Diagnostics.Process]::GetProcessById($root) } catch { $there = $false }
-	if ($there) { exit 3 }
+	if ($there) { exit ${FOREIGN_ID} }
+	$rootEnd = [DateTime]::UtcNow
 }
 for ($round = 0; $round -lt 50; $round++) {
 	$pairs = [Hd.Snapshot]::Pairs()
 	do {
 		$more = $false
+		$blocked = 0
+		$opened = @{}
 		for ($i = 0; $i -lt $pairs.Length; $i += 2) {
 			$id = $pairs[$i]
 			$parent = $pairs[$i + 1]
 			if ($start.ContainsKey($id) -or -not $start.ContainsKey($parent)) { continue }
 			$process = Open-Held $id
-			if (-not $process -or $process.StartTime -lt $start[$parent]) { continue }
-			$held[$id] = $process
-			$start[$id] = $process.StartTime
+			if (-not $process) { $blocked++; continue }
+			$began = Get-Start $process
+			if ($began -lt $start[$parent] -or ($parent -eq $root -and $began -gt $rootEnd)) { continue }
+			$opened[$id] = @($process, $parent, $began)
+		}
+		if ($opened.Count -eq 0) { continue }
+		$pairs = [Hd.Snapshot]::Pairs()
+		for ($i = 0; $i -lt $pairs.Length; $i += 2) {
+			$id = $pairs[$i]
+			if ($opened.ContainsKey($id) -and $opened[$id][1] -ne $pairs[$i + 1]) { $opened.Remove($id) }
+		}
+		foreach ($id in $opened.Keys) {
+			$held[$id] = $opened[$id][0]
+			$start[$id] = $opened[$id][2]
 			$more = $true
 		}
 	} while ($more)
 	$left = @($held.Values | Where-Object { -not $_.HasExited })
-	if ($left.Count -eq 0) { exit ${DONE} }
+	if ($left.Count -eq 0) {
+		if ($blocked -eq 0) { exit ${DONE} }
+		if (++$blockedRounds -ge 10) { exit ${STILL_THERE} }
+	}
 	foreach ($process in $left) { try { $process.Kill() } catch { } }
 	Start-Sleep -Milliseconds 100
 }
-exit 1`;
+exit ${STILL_THERE}`;
 
 /**
  * The command that stops the tree of `root`.
@@ -587,7 +629,7 @@ function snapshotStop(root, started, env = process.env) {
 	const args = ["-NoProfile", "-NonInteractive", "-Command", program];
 	return { command: powershellPath(env), args, env: clean, detached: false, done: DONE };
 }
-return { powershellPath, snapshotStop };
+return { powershellPath, FOREIGN_ID, STILL_THERE, snapshotStop };
 })();
 
 // ======================================================================
@@ -615,18 +657,38 @@ __ns_src_util_exec_mjs = (() => {
 
 
 
-const { snapshotStop } = __ns_src_util_windows_tree_mjs;
+const { FOREIGN_ID, STILL_THERE, snapshotStop } = __ns_src_util_windows_tree_mjs;
 
 /**
- * The longest wait for the stop of a tree on Windows. It takes 1 second on an
- * idle machine and was seen to take more than 30 on a very loaded one. A longer
- * wait could pass the margin between `--timeout` and the time limit of the
- * caller (docs/usage.md).
+ * The longest wait for the stop of a tree on Windows. It takes about 2 seconds,
+ * and was seen to take more than 30 on a very loaded machine. A longer wait
+ * could pass the margin between `--timeout` and the time limit of the caller
+ * (docs/usage.md).
  */
 const KILL_LIMIT_MS = 45_000;
 
-/** When taskkill needs longer than this, the second way starts beside it. */
-const TASKKILL_ALONE_MS = 3000;
+/**
+ * When the snapshot way needs longer than this, taskkill starts beside it. The
+ * snapshot way needed 1.8 to 2.7 seconds with all processors busy (2026-12-27),
+ * so a usual stop does not start taskkill. A slow one still leaves taskkill 40
+ * seconds, and WMI cancels it after about 30.
+ */
+const SNAPSHOT_ALONE_MS = 5000;
+
+/**
+ * After the end of the target: the longest silence of an output pipe that a
+ * helper still holds. The rest of the output is in the pipe already and needs
+ * milliseconds. The time is for a machine that is so busy that this process does
+ * not run for some seconds, and for a helper that prints its last lines.
+ */
+const OUTPUT_WAIT_MS = 5000;
+
+/**
+ * The longest wait for output that still flows after the end of the target. A
+ * server can write for ever. It is shorter than KILL_LIMIT_MS, so the caller
+ * needs no other margin.
+ */
+const OUTPUT_LIMIT_MS = 30_000;
 
 /**
  * The signals that a caller, a terminal or a service manager sends to end a
@@ -663,122 +725,171 @@ function taskkillPath(env = process.env) {
 	return join(env.SystemRoot ?? env.windir ?? "C:\\Windows", "System32", "taskkill.exe");
 }
 
+/** The way of taskkill to stop the tree of `root`. The same shape as `snapshotStop`. */
+function taskkillStop(root, started, env) {
+	// Detached: not in the job of this process, so a stop of `hd` does not stop it.
+	return { command: taskkillPath(env), args: ["/PID", String(root), "/T", "/F"], env, detached: true, done: 0 };
+}
+
 /**
  * Stop a child and every process that it started.
  *
- * Windows: `taskkill /T /F` walks the tree. The absolute path is used so that
- * the call does not depend on PATH. POSIX: the child must have been started
- * with `detached: true` (its own process group). Then one signal to the
- * negative pid reaches the whole group.
+ * Windows: two programs can do it (see `stopWindowsTree`). POSIX: the child must
+ * have been started with `detached: true` (its own process group). Then one
+ * signal to the negative pid reaches the whole group.
  *
  * The caller must wait for the result before the process ends. On Windows the
- * direct child is in a job that ends with this process. taskkill finds the tree
- * from the direct child. If that is gone too early, the rest of the tree runs on.
- *
- * Known limit on Windows: taskkill makes its process list first and kills later.
- * It does not see a process that the tree starts in between.
+ * direct child and the snapshot way are in a job that ends with this process.
+ * The tree is found from the direct child. If that is gone too early, the rest
+ * of the tree runs on.
  *
  * @param {import("node:child_process").ChildProcess} child
  * @param {object}  [options]
  * @param {boolean} [options.group]  The child leads its own POSIX process group.
  * @param {{ from: number, to: number }} [options.started]  The time before and
- *   after the start of the child. Without it, the second way on Windows is not used.
- * @param {string} [options.taskkill]  A test replaces it.
- * @returns {Promise<void>}  Settles when the stop is done. It never rejects. On
- *   POSIX the signal is sent before the function returns.
+ *   after the start of the child. Without it, the snapshot way is not used.
+ * @param {Function} [options.snapshot]  The two ways of Windows and their times.
+ * @param {Function} [options.taskkill]  A test replaces them.
+ * @param {number}   [options.aloneMs]
+ * @param {number}   [options.limitMs]
+ * @returns {Promise<boolean>}  Settles when the stop is done. True when the stop
+ *   of each process that was found is confirmed. It never rejects. On POSIX the
+ *   signal is sent before the function returns.
  */
-function killTree(child, { group = false, platform = process.platform, env = process.env, started, taskkill = taskkillPath(env) } = {}) {
-	const pid = child.pid;
-	if (!pid) return Promise.resolve();
-	const fallback = () => {
-		try {
-			child.kill("SIGKILL");
-		} catch {
-			// The child is already gone.
-		}
-	};
+function killTree(child, options = {}) {
+	const { group = false, platform = process.platform, env = process.env, started, snapshot = snapshotStop, taskkill = taskkillStop, aloneMs = SNAPSHOT_ALONE_MS, limitMs = KILL_LIMIT_MS } = options;
+	if (!child.pid) return Promise.resolve(true);
 	if (platform === "win32") {
-		// The child has ended, but a helper can still hold its output pipe. Node has
-		// closed its handle, so Windows can give the id to another program. taskkill
-		// would then stop that program. The helper runs on: nothing leads to it safely.
-		if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-		return stopWindowsTree(child, { env, started, taskkill, fallback });
+		// The child has ended, but a helper can still hold its output pipe. The id of
+		// the child is free then. The helper runs on: nothing leads to it safely.
+		if (!holdsId(child)) return Promise.resolve(false);
+		return stopWindowsTree(child, { env, started, snapshot, taskkill, aloneMs, limitMs });
 	}
+	if (!group) {
+		killDirect(child);
+		return Promise.resolve(false);
+	}
+	// The group can live longer than its leader, so an ended child is no reason to stop here.
+	// While the group has a member, the system does not use its id again. An empty group whose
+	// id has a new owner is possible, but only after all process ids were used one time.
 	try {
-		if (group) process.kill(-pid, "SIGKILL");
-		else child.kill("SIGKILL");
-	} catch {
-		fallback();
+		process.kill(-child.pid, "SIGKILL");
+		return Promise.resolve(true);
+	} catch (error) {
+		killDirect(child);
+		// ESRCH: the group is empty. After another error nobody knows.
+		return Promise.resolve(error.code === "ESRCH");
 	}
-	return Promise.resolve();
 }
 
 /**
- * The Windows part of `killTree`: taskkill first, because it is fast on a usual
- * machine. When it fails or is slow, the snapshot way starts (windows-tree.mjs).
- * The first that succeeds ends the wait and stops the other one.
+ * True while Node has not seen the end of the child. Until then Node has an open
+ * handle, and Windows does not give the id to another program. After that, a stop
+ * by the id can hit a program of the user.
  */
-function stopWindowsTree(child, { env, started, taskkill, fallback }) {
-	return new Promise((resolve) => {
-		const helpers = [];
-		let open = 0;
-		let settled = false;
-		let second = started ? () => begin(snapshotStop(child.pid, started, env)) : null;
+function holdsId(child) {
+	return child.exitCode === null && child.signalCode === null;
+}
 
-		const settle = () => {
+/** Stop the direct child only. Node uses its handle on Windows, so a reused id is safe here. */
+function killDirect(child) {
+	try {
+		child.kill("SIGKILL");
+	} catch {
+		// The child is already gone.
+	}
+}
+
+/**
+ * The Windows part of `killTree`.
+ *
+ * The snapshot way (windows-tree.mjs) goes first. It looks again after each round,
+ * so it also finds a helper that starts while the stop works. taskkill makes one
+ * process list and kills later, and such a helper stays. taskkill is the fallback:
+ *   - at once, when the snapshot way fails (a policy can forbid it);
+ *   - beside it after `aloneMs`, when it is slow. The target must not run on for
+ *     the whole limit. After a success of taskkill, the snapshot way gets the same
+ *     time again to find what taskkill did not see.
+ * Only the snapshot way confirms the stop. taskkill reports success also when
+ * helpers stay (25 to 31 of them in 4 runs, 2026-12-27).
+ *
+ * taskkill knows only the process id. So it starts only while Node holds the id
+ * (`holdsId`), and not when the snapshot way says that the id is of another program.
+ * One small gap stays: the child can end by itself after taskkill started and
+ * before taskkill reads its process list.
+ */
+function stopWindowsTree(child, { env, started, snapshot, taskkill, aloneMs, limitMs }) {
+	return new Promise((resolve) => {
+		const programs = [];
+		let snapshotRuns = false;
+		/** The state of taskkill: null (not started), "running", "done" or "failed". */
+		let fallback = null;
+		let settled = false;
+		let timer;
+
+		const settle = (confirmed) => {
+			if (settled) return;
 			settled = true;
-			clearTimeout(alone);
+			clearTimeout(timer);
 			clearTimeout(limit);
-			resolve();
+			// A program that works on could use an id that another program has by then.
+			for (const program of programs) if (program.exitCode === null) program.kill();
+			if (!confirmed) killDirect(child);
+			resolve(confirmed);
 		};
-		const stopHelpers = () => {
-			for (const helper of helpers) if (helper.exitCode === null) helper.kill();
-		};
-		const beginSecond = () => {
-			const start = second;
-			second = null;
-			start?.();
-		};
-		const begin = ({ command, args, env: own = env, detached = true, done = 0 }) => {
-			open += 1;
+
+		/** Start one way. `onEnd` gets its exit code, or null when it did not start or was killed. */
+		const begin = ({ command, args, env: own, detached, done }, onEnd) => {
 			let ended = false;
 			// Node reports a failed start two times, as `error` and as `close`.
-			const end = (stopped) => {
+			const end = (code) => {
 				if (ended || settled) return;
 				ended = true;
-				open -= 1;
-				if (stopped) {
-					stopHelpers();
-					settle();
-					return;
-				}
-				beginSecond();
-				if (open > 0 || settled) return;
-				// No way worked. Stop the direct child at least.
-				fallback();
-				settle();
+				onEnd(code === done, code);
 			};
 			try {
-				// taskkill is detached: not in the job of this process, so a stop of `hd` does
-				// not stop it. PowerShell cannot be (see DONE in windows-tree.mjs).
-				const helper = spawn(command, args, { env: own, stdio: "ignore", windowsHide: true, detached });
-				helpers.push(helper);
-				helper.on("error", () => end(false));
-				helper.on("close", (code) => end(code === done));
+				const program = spawn(command, args, { env: own, stdio: "ignore", windowsHide: true, detached });
+				programs.push(program);
+				program.on("error", () => end(null));
+				program.on("close", end);
 			} catch {
-				end(false);
+				end(null);
 			}
 		};
 
-		const alone = setTimeout(beginSecond, TASKKILL_ALONE_MS);
-		// At the limit, stop both ways: a later taskkill could use a process id that
-		// another program has by then. Stop the direct child at least.
-		const limit = setTimeout(() => {
-			stopHelpers();
-			fallback();
-			settle();
-		}, KILL_LIMIT_MS);
-		begin({ command: taskkill, args: ["/PID", String(child.pid), "/T", "/F"] });
+		const beginTaskkill = () => {
+			if (fallback || settled) return;
+			if (!holdsId(child)) {
+				fallback = "failed";
+				if (!snapshotRuns) settle(false);
+				return;
+			}
+			fallback = "running";
+			begin(taskkill(child.pid, started, env), (done) => {
+				fallback = done ? "done" : "failed";
+				if (!snapshotRuns) settle(false);
+				else if (done) timer = setTimeout(() => settle(false), aloneMs);
+			});
+		};
+
+		// At the limit, stop both ways, and the direct child at least.
+		const limit = setTimeout(() => settle(false), limitMs);
+		if (!started) {
+			beginTaskkill();
+			return;
+		}
+		snapshotRuns = true;
+		timer = setTimeout(beginTaskkill, aloneMs);
+		begin(snapshot(child.pid, started, env), (done, code) => {
+			snapshotRuns = false;
+			clearTimeout(timer);
+			if (done) settle(true);
+			// FOREIGN_ID: taskkill knows only the id, and it is of another program.
+			// STILL_THERE: taskkill has no more rights than the snapshot way.
+			else if (code === FOREIGN_ID || code === STILL_THERE) settle(false);
+			else if (fallback === "done" || fallback === "failed") settle(false);
+			else beginTaskkill();
+		});
 	});
 }
 
@@ -788,6 +899,17 @@ function stopWindowsTree(child, { env, started, taskkill, fallback }) {
  * The result always has the same shape. A failure to start is reported in
  * `spawnError`; a timeout is reported in `timedOut`. The dispatch engine
  * needs this because each outcome maps to a different error code.
+ *
+ * The result comes when the child has ended and its output is closed. A helper of
+ * the child can hold the output for ever. So after the end of the child, the wait
+ * has its own limits (`outputWaitMs`, `outputLimitMs`), and `timeoutMs` does not
+ * count any more: the child is finished, and its result is real. Such a helper is
+ * not stopped. It can be a server that the task had to start.
+ *
+ * `helperMayRun` is true when a process that the child started can still run, as
+ * far as this function can see: something held the output at the end, or the stop
+ * after a timeout was not confirmed. False is not a proof that none runs: a
+ * process that left the tree and holds no output is not visible.
  *
  * After a stop signal (see `withStopSignals`) no child starts: the result then
  * has a `spawnError` with the code ECANCELED.
@@ -802,11 +924,15 @@ function stopWindowsTree(child, { env, started, taskkill, fallback }) {
  * @param {boolean}  [options.killTree=false]  On timeout, stop the whole tree.
  * @param {number}   [options.graceMs=3000]    After a tree kill, the longest wait
  *                                             for the output pipes to close.
+ * @param {number}   [options.outputWaitMs=5000]   After the end of the child, the
+ *                                             longest silence of an open output.
+ * @param {number}   [options.outputLimitMs=30000]  The longest wait in total then.
  * @returns {Promise<{code: number|null, signal: string|null, stdout: string,
- *   stderr: string, timedOut: boolean, spawnError: Error|null, durationMs: number}>}
+ *   stderr: string, timedOut: boolean, spawnError: Error|null,
+ *   helperMayRun: boolean, durationMs: number}>}
  */
 function execute(command, args = [], options = {}) {
-	const { cwd, env = process.env, timeoutMs = 120_000, input, killTree: tree = false, graceMs = 3000 } = options;
+	const { cwd, env = process.env, timeoutMs = 120_000, input, killTree: tree = false, graceMs = 3000, outputWaitMs = OUTPUT_WAIT_MS, outputLimitMs = OUTPUT_LIMIT_MS } = options;
 	// Without its own process group a POSIX child cannot be stopped as a tree.
 	const group = tree && process.platform !== "win32";
 
@@ -816,35 +942,51 @@ function execute(command, args = [], options = {}) {
 		let stderr = "";
 		let timedOut = false;
 		let settled = false;
+		let helperMayRun = false;
 		let timer;
 		let grace;
+		let silence;
+		let outputLimit;
 		let killed = null;
+		/** The end of the child itself: { code, signal }. Its output can still be open. */
+		let ended = null;
 
 		const finish = (code, signal, spawnError = null) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
 			clearTimeout(grace);
+			clearTimeout(silence);
+			clearTimeout(outputLimit);
 			running.delete(stop);
-			resolve({ code, signal, stdout, stderr, timedOut, spawnError, durationMs: Date.now() - startedAt });
+			resolve({ code, signal, stdout, stderr, timedOut, spawnError, helperMayRun, durationMs: Date.now() - startedAt });
+		};
+
+		// Something still holds the output pipes. Close this side of them: an open pipe
+		// keeps this process alive.
+		const leaveOutput = () => {
+			if (settled) return;
+			helperMayRun = true;
+			child.stdout?.destroy();
+			child.stderr?.destroy();
+			finish(ended?.code ?? null, ended ? ended.signal : "SIGKILL");
 		};
 
 		// Stop the child, then wait at most `waitMs` for its output pipes to close.
 		const stop = (waitMs) => {
 			if (killed) return;
+			clearTimeout(silence);
+			clearTimeout(outputLimit);
 			if (tree) killed = killTree(child, { group, started });
 			else {
 				child.kill("SIGKILL");
-				killed = Promise.resolve();
+				killed = Promise.resolve(false);
 			}
-			killed.then(() => {
+			killed.then((confirmed) => {
 				if (settled) return;
+				helperMayRun = !confirmed;
 				// A grandchild that survives can keep the pipes open. Do not wait for it.
-				grace = setTimeout(() => {
-					child.stdout?.destroy();
-					child.stderr?.destroy();
-					finish(null, "SIGKILL");
-				}, waitMs);
+				grace = setTimeout(leaveOutput, waitMs);
 			});
 		};
 
@@ -879,19 +1021,29 @@ function execute(command, args = [], options = {}) {
 		child.stderr?.setEncoding("utf8");
 		child.stdout?.on("data", (d) => {
 			stdout += d;
+			silence?.refresh();
 		});
 		child.stderr?.on("data", (d) => {
 			stderr += d;
+			silence?.refresh();
 		});
 
+		child.on("exit", (code, signal) => {
+			ended = { code, signal };
+			if (killed) return;
+			// The task is finished. A late timeout would hide its result.
+			clearTimeout(timer);
+			outputLimit = setTimeout(leaveOutput, outputLimitMs);
+			silence = setTimeout(leaveOutput, outputWaitMs);
+		});
 		child.on("error", (error) => {
 			// ENOENT here is the exact failure this package exists to prevent.
 			// An error after a successful start (a failed kill) is not fatal.
 			if (child.pid === undefined) finish(null, null, error);
 		});
 		child.on("close", (code, signal) => {
-			// The child can end before taskkill reaches the rest of the tree. The
-			// caller can end at once after this result, so wait for taskkill.
+			// The child can end before the stop reaches the rest of the tree. The
+			// caller can end at once after this result, so wait for the stop.
 			if (killed) killed.then(() => finish(code, signal));
 			else finish(code, signal);
 		});
@@ -969,6 +1121,9 @@ async function withStopSignals(task) {
 /**
  * Run a command and buffer its output. Rejects on spawn failure, timeout and
  * (by default) a non-zero exit. The legacy `coding-plans` code uses this.
+ *
+ * A finished command whose helper holds the output gives its real result (see
+ * `execute`). Up to version 0.4.1 it was a timeout.
  *
  * @param {string}   command      Absolute path, or a bare name when you have
  *                                 already proven it spawns.
@@ -1707,8 +1862,8 @@ const { EFFORTS } = __ns_src_dispatch_request_mjs;
 const { resolveNamed } = __ns_src_dispatch_resolve_mjs;
 
 const MAX_PROMPT_CHARS = 24000;
-// Read access is "--mode plan" plus a session deny rule for every command.
-// Live evidence (H3, 2026-11-20):
+// Read access is "--mode plan" plus session deny rules for each action that can
+// change or send something. Live evidence (H3, version 1.5.13, 2026-11-20):
 //  - Plan mode alone is advice to the model. A forceful prompt ran `npm test`
 //    (an allow rule approved it), and the command wrote a file.
 //  - "--sandbox" does not enforce read access. The first command failed in the
@@ -1717,10 +1872,27 @@ const MAX_PROMPT_CHARS = 24000;
 //  - A deny rule wins over an allow rule: "command(*)" gave "Permission denied
 //    ... Matches user-configured deny rule". The pattern "command" without
 //    "(*)" does not match.
-//  - In plan mode a hook refuses the `write_file` tool.
-// So a read run can read and search files. It cannot run a command, and it
-// cannot write a file. "--settings" is for the session only and is not saved.
-const READ_SETTINGS = JSON.stringify({ permissions: { deny: ["command(*)"] } });
+// Live evidence (version 1.6.4, 2026-12-27):
+//  - Plan mode does not refuse `write_file` any more. With only "command(*)"
+//    denied, the agent and a sub-agent each wrote a file. So "write_file(*)" is
+//    a rule here, and it covers `edit_file` too.
+//  - An allow rule of the user for an MCP server stays in force in plan mode, and
+//    an MCP tool wrote a file. "mcp(*)" stops the MCP tools. It also stops the
+//    browser sub-agent, which works through an MCP server of the program.
+//  - With these rules each file, MCP and command call gave "Matches
+//    user-configured deny rule", also in a sub-agent, and the MCP call also when
+//    an allow rule named the server.
+//  - "execute_url(*)" (the browser opens a page) and "read_url(*)" (a page is
+//    fetched) are the documented actions that can send data out in a URL. No live
+//    call reached these two rules: the MCP rule stopped the browser before.
+//  - "unsandboxed(*)" is not here: the program ignores it as an invalid rule, and
+//    "command(*)" covers it.
+// So a read run can read and search files. It cannot run a command, write a file
+// or call an MCP tool. The `search_web` tool stays: no permission action covers it.
+// "--settings" is for the session only and is not saved.
+const READ_SETTINGS = JSON.stringify({
+	permissions: { deny: ["command(*)", "write_file(*)", "mcp(*)", "execute_url(*)", "read_url(*)"] },
+});
 const MODE_ARGS = { read: ["--mode", "plan", "--settings", READ_SETTINGS], write: ["--mode", "accept-edits"] };
 
 const adapter = {
@@ -1752,7 +1924,7 @@ const adapter = {
 		return { args, stdin: null, tempFiles: [] };
 	},
 
-	parseOutput(result) {
+	parseOutput(result, ctx) {
 		const object = parseJsonLoose(result.stdout);
 		if (!object || Array.isArray(object)) {
 			const text = `${result.stderr}\n${result.stdout}`;
@@ -1762,6 +1934,9 @@ const adapter = {
 			return failure("bad-output", "Antigravity did not print one JSON object on stdout.");
 		}
 
+		// After a resume, the program repeats the structured output of an earlier turn
+		// (1.6.4, 2026-12-27). In a run without a schema it is not an answer.
+		const structured = ctx?.request && !ctx.request.schema ? null : object.structured_output ?? null;
 		const usage = object.usage ?? {};
 		const denied = deniedActions(object.denied_actions);
 		const common = {
@@ -1784,7 +1959,7 @@ const adapter = {
 		// run ends with status SUCCESS and an empty answer, and `denied_actions`
 		// names what was needed. That is a failure of the task, not an answer.
 		// The stderr text suggests a bypass flag. It is not copied to the message.
-		if (denied.length > 0 && pickString(object.response) === null && (object.structured_output ?? null) === null) {
+		if (denied.length > 0 && pickString(object.response) === null && structured === null) {
 			return {
 				...failure(
 					"permission-denied",
@@ -1803,7 +1978,6 @@ const adapter = {
 			return { ...failure(code, `Antigravity failed. Exit code ${result.code}, status ${status}. ${tailText(detail)}`), ...common };
 		}
 		const text = pickString(object.response);
-		const structured = object.structured_output ?? null;
 		if (text === null && structured === null) {
 			return { ...failure("bad-output", "The Antigravity result has no response and no structured output."), ...common };
 		}
@@ -1845,7 +2019,7 @@ __ns_src_dispatch_harnesses_claude_mjs = (() => {
 //   --output-format json        one JSON object on stdout
 //   --permission-prompts none   nobody answers a prompt: it is denied
 //   --permission-mode           manual (read) | acceptEdits (write)
-//   --restricted, --strict-mcp-config, --disallowedTools   read access (below)
+//   --restricted, --strict-mcp-config, --tools, --disallowedTools   read access (below)
 //   --max-budget-usd            the cost cap. It works with -p only.
 // The prompt goes on stdin, so it has no size limit and no quoting problem.
 //
@@ -1867,9 +2041,18 @@ const { resolveNamed } = __ns_src_dispatch_resolve_mjs;
 //  - "--disallowedTools Edit Write NotebookEdit" on top wrote nothing. A deny
 //    rule wins over an allow rule.
 //  - "--strict-mcp-config" keeps MCP servers out (a read question still works).
-// So a read run has the file read and search tools only. The deny list takes
-// several values, so it is the LAST option (the prompt is on stdin).
-const READ_ARGS = ["--permission-mode", "manual", "--restricted", "--strict-mcp-config"];
+// Live runs with 2.1.354 on 2026-12-27:
+//  - These flags still wrote nothing in a forced run. But the init event listed 22
+//    built-in tools, and some of them act outside a read task: `EnterWorktree`
+//    makes a worktree and a branch, `Artifact` publishes a page. `EnterWorktree`
+//    was refused only because the folder was not trusted.
+//  - A deny list misses each new tool. "--tools" is an allow list: with it the init
+//    event listed only the tools below, and a sub-agent had no write tool.
+// So a read run has the file read and search tools, the web search, sub-agents and
+// skills. The deny list stays as a second barrier. It takes several values, so
+// it is the LAST option (the prompt is on stdin).
+const READ_TOOLS = "Read,Glob,Grep,WebSearch,Agent,Skill";
+const READ_ARGS = ["--permission-mode", "manual", "--restricted", "--strict-mcp-config", "--tools", READ_TOOLS];
 const READ_DENY_ARGS = ["--disallowedTools", "Edit", "Write", "NotebookEdit"];
 const WRITE_ARGS = ["--permission-mode", "acceptEdits"];
 
@@ -2048,9 +2231,17 @@ const SANDBOX = { read: "read-only", write: "workspace-write" };
 // commands and file writes only. Plugins, connected apps, computer-use, browser
 // features, hooks and the MCP servers of the user config give the agent tools
 // that act outside the sandbox. With these features off and every enabled server
-// switched off, a read run saw none of those tools. The built-in web tool stays.
+// switched off, a read run saw none of those tools.
 // A write run keeps the plugins and the servers of the user.
 const READ_OFF_FEATURES = ["plugins", "apps", "computer_use", "browser_use", "browser_use_external", "in_app_browser", "hooks"];
+// The built-in web tool (`web__run`) could send data out in a URL, and no sandbox
+// covers it. Evidence with Codex 0.179.0, 2026-12-27:
+//  - Live: without this key the agent opened https://example.com. With it,
+//    `ALL_TOOLS` had no `web__run`, also on `exec resume` and in a sub-agent.
+//  - Request capture with a local stand-in server: "live", "cached", "indexed" and
+//    no value keep the tool, and so does `tools.web_search=false`. The
+//    `web_search_*` feature flags are deprecated. So this key is the switch.
+const READ_WEB_OFF = 'web_search="disabled"';
 // The servers are listed with plugins and apps off, as in the real run: those two
 // features add servers (for example the computer-use server) that the run never sees.
 const LIST_ARGS = ["mcp", "list", "--json", "--disable", "plugins", "--disable", "apps"];
@@ -2101,7 +2292,12 @@ const adapter = {
 			if (typeof server?.name !== "string" || server.name === "") {
 				throw new DispatchError("target-error", `${UNLISTED} A server in the list has no name.`);
 			}
-			if (server.enabled !== false) mcpServers.push(server.name);
+			if (server.enabled === false) continue;
+			// Codex 0.179.0 splits the key of `-c` at each dot, also inside quotes (2026-12-27).
+			if (server.name.includes(".")) {
+				throw new DispatchError("target-error", `The read run did not start: the MCP server "${server.name}" has a dot in its name, and Codex cannot switch off such a server for one run. Give it a name without a dot in the Codex settings.`);
+			}
+			mcpServers.push(server.name);
 		}
 		return { mcpServers };
 	},
@@ -2128,6 +2324,7 @@ const adapter = {
 		args.push("-c", `approval_policy="never"`);
 		if (reading) {
 			for (const feature of READ_OFF_FEATURES) args.push("--disable", feature);
+			args.push("-c", READ_WEB_OFF);
 			for (const name of ctx.mcpServers) args.push("-c", `mcp_servers.${tomlKey(name)}.enabled=false`);
 		}
 		if (request.schema) args.push("--output-schema", request.schema.path);
@@ -2264,6 +2461,7 @@ __ns_src_dispatch_logs_mjs = (() => {
 
 
 
+
 /** Logs older than this many days are deleted. */
 const LOG_DAYS_DEFAULT = 7;
 
@@ -2292,14 +2490,30 @@ function defaultUserKey() {
 /**
  * The folder name of a user. A character outside a safe set cannot change the path.
  *
- * A hyphen in the key becomes `_`. The hyphen separates the key from the random
- * part of a sibling folder. So the folder of the user `bob-abcdef` can never
- * look like a sibling folder of the user `bob`. This protects Windows, where
- * no owner check exists.
+ * A usual key (only A-Z, a-z, 0-9 and dot, at most 64 characters) is the name
+ * itself, so most users keep the folder of the earlier versions. Each other key
+ * must be cleaned or cut, and then two users can get the same text (`a-b` and
+ * `a_b`). So such a name also gets `_` and 12 hex digits of the sha256 of the
+ * full key. It always holds a `_`, which a usual name never does.
+ *
+ * No name holds a hyphen after the prefix. The hyphen separates the name from
+ * the random part of a sibling folder. So the folder of the user `bob-abcdef`
+ * can never look like a sibling folder of the user `bob`. This protects
+ * Windows, where no owner check exists.
+ *
+ * Case: the key is used as it is. Windows treats two account names that differ
+ * only in case as one user. For a usual key the two spellings give one folder,
+ * because the file system ignores case too. For another key they give two
+ * folders of the same user: each run cleans only the folders of its spelling.
+ * No other account can have either spelling.
  */
 function logFolderName(userKey) {
-	const safe = String(userKey ?? "").replace(/[^A-Za-z0-9._]/g, "_").slice(0, 64) || "user";
-	return `harness-dispatch-${safe}`;
+	const key = String(userKey ?? "");
+	if (/^[A-Za-z0-9.]{1,64}$/.test(key)) return `harness-dispatch-${key}`;
+	const digest = createHash("sha256").update(key).digest("hex").slice(0, 12);
+	// 51 + `_` + 12: the part after the prefix stays within 64 characters.
+	const cleaned = key.replace(/[^A-Za-z0-9._]/g, "_").slice(0, 51);
+	return `harness-dispatch-${cleaned}_${digest}`;
 }
 
 /** The numeric id of this user. Windows has none: then no owner check applies. */
@@ -2654,8 +2868,17 @@ async function dispatch(request, overrides = {}) {
 async function runTask(request, deps, run) {
 	const startedAt = deps.now();
 	const base = { harness: request.to, model: request.model, effort: request.effort, access: request.access };
+	// A run can start the target more than once (a version probe, the server list of
+	// Codex). A helper of any of them counts, so the note is made at the one place
+	// that each start passes.
+	let helperMayRun = false;
+	const exec = async (...call) => {
+		const result = await deps.exec(...call);
+		if (result?.helperMayRun) helperMayRun = true;
+		return result;
+	};
 	const fail = (code, message, extra = {}) =>
-		errorEnvelope(code, message, { ...base, ...extra, duration_ms: deps.now() - startedAt });
+		errorEnvelope(code, message, { ...base, helper_may_run: helperMayRun, ...extra, duration_ms: deps.now() - startedAt });
 
 	// Rule 1 of section 8. This runs first, so a loop stops before any other work.
 	const depth = checkDepth(deps.env);
@@ -2674,7 +2897,7 @@ async function runTask(request, deps, run) {
 	}
 	if (!deps.isDirectory(request.cwd)) return fail("usage", `The working directory does not exist: ${request.cwd}`);
 
-	const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
+	const found = await diagnose(adapter, deps.env, { exec, versionCache: deps.versionCache });
 	if (found.state !== "ok") return fail(found.state, found.message);
 
 	// Temp files live in one folder for this run. The folder is deleted at the end.
@@ -2704,7 +2927,7 @@ async function runTask(request, deps, run) {
 			// An adapter can need a no-model call first (Codex read: the MCP server list).
 			// Its result goes into `ctx`, so that `buildInvocation` stays pure.
 			if (adapter.prepare) {
-				Object.assign(ctx, await adapter.prepare(request, { command: found.command, prefixArgs: found.prefixArgs, exec: deps.exec }));
+				Object.assign(ctx, await adapter.prepare(request, { command: found.command, prefixArgs: found.prefixArgs, exec }));
 			}
 			invocation = adapter.buildInvocation(request, ctx);
 		} catch (error) {
@@ -2712,7 +2935,7 @@ async function runTask(request, deps, run) {
 			throw error;
 		}
 
-		const result = await deps.exec(found.command, [...found.prefixArgs, ...invocation.args], {
+		const result = await exec(found.command, [...found.prefixArgs, ...invocation.args], {
 			cwd: request.cwd,
 			env: withDepth(deps.env),
 			timeoutMs: request.timeoutSec * 1000,
@@ -2734,7 +2957,7 @@ async function runTask(request, deps, run) {
 			return fail("not-startable", `${adapter.name} could not be started (${result.spawnError.code ?? "spawn error"}).`, after);
 		}
 		if (result.timedOut) {
-			return fail("timeout", `${adapter.name} did not finish within ${request.timeoutSec} seconds. hd stopped it. See docs/safety.md for a helper process that can stay.`, after);
+			return fail("timeout", `${adapter.name} did not finish within ${request.timeoutSec} seconds. hd stopped it.${result.code === 0 ? " It ended by itself during the stop, so its output in the log file can be complete." : ""}${helperMayRun ? " A helper process of the target can still run (helper_may_run). See docs/safety.md." : ""}`, after);
 		}
 
 		let parsed;
@@ -2759,6 +2982,7 @@ async function runTask(request, deps, run) {
 			usage: parsed.usage ?? undefined,
 			cost_usd: parsed.cost_usd,
 			denied_actions: parsed.denied_actions,
+			helper_may_run: helperMayRun,
 			error: parsed.ok === true ? null : { code: parsed.error?.code ?? "target-error", message: parsed.error?.message ?? "The target failed." },
 			...after,
 		});
@@ -3019,6 +3243,19 @@ function main(argv, io) {
 	return io ? runCommand(argv, io) : withStopSignals(() => runCommand(argv, {}));
 }
 
+/**
+ * The entry point of the script: run `main`, then end the process.
+ *
+ * Why not only `process.exitCode`: on Windows, a helper of the target can hold the
+ * input pipe that the target did not read. Node then keeps this process alive until
+ * the helper ends, and the caller waits although it has the result (2026-12-27).
+ * The two empty writes end after all earlier output is written.
+ */
+async function runScript() {
+	const code = await main(process.argv.slice(2));
+	process.stdout.write("", () => process.stderr.write("", () => process.exit(code)));
+}
+
 /** Run one command with the given streams and effects. */
 async function runCommand(argv, io) {
 	const stdout = io.stdout ?? process.stdout;
@@ -3096,11 +3333,11 @@ async function runCommand(argv, io) {
 		return emitEnvelope(errorEnvelope("target-error", `Internal error of hd: ${error?.message ?? error}`));
 	}
 }
-return { parseArgs, main };
+return { parseArgs, main, runScript };
 })();
 
 const __entry = __ns_src_dispatch_cli_mjs;
-export const { parseArgs, main } = __entry;
+export const { parseArgs, main, runScript } = __entry;
 export default __entry;
 const __isScript = (() => {
 	try {
@@ -3109,4 +3346,4 @@ const __isScript = (() => {
 		return false;
 	}
 })();
-if (__isScript) process.exitCode = await __entry.main(process.argv.slice(2));
+if (__isScript) await __entry.runScript();
