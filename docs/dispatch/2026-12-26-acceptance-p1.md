@@ -40,7 +40,7 @@ The decoy was in `harness-dispatch-user`.
 ### F2 (medium): a slow target takes longer than the default shell limit of the caller
 
 - **Where:** `src/dispatch/resolve.mjs` (`PROBE_TIMEOUT_MS`, `probeVersion`, and the `Promise.all` in `diagnose`), `skill/harness-dispatch/SKILL.md:103`.
-- **Evidence 1:** the real CLI, `doctor --to codex`, with a stand-in script that never answers: `exit 1 seconds 125.3`, `"probe":"slow"`. `SKILL.md:117` says that the shell tool of Claude Code stops at 120 seconds.
+- **Evidence 1:** the real CLI, `doctor --to codex`, with a stand-in script that never answers: `exit 1 seconds 125.3`, `"probe":"slow"`. `SKILL.md:116` says that the shell tool of Claude Code stops at 120 seconds.
 - **Evidence 2:** `doctor` asks the targets one after the other. With all targets slow, the probe limits add up to 360 seconds.
 - **Evidence 3:** a `run` to Codex waits for the slowest copy before it starts, each time, because the cache lives in one process only. The old limit was 20 seconds. The new one is 120 seconds. `--timeout` does not include this wait.
 - **Scenario:** the agent runs `doctor` with the default limit. Its shell stops `hd` at 120 seconds. The agent never sees `probe: "slow"`, which is the purpose of the change.
