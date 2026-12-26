@@ -14,7 +14,8 @@ import { execute } from "../util/exec.mjs";
 import { SCHEMA, buildEnvelope, errorEnvelope, DispatchError, truncateText } from "./envelope.mjs";
 import { checkDepth, withDepth } from "./guard.mjs";
 import { HARNESSES, getHarness } from "./harnesses/index.mjs";
-import { PROCESS_VERSION_CACHE, diagnose, readVersion } from "./resolve.mjs";
+import { cleanupLogs, defaultUserKey, ensureLogFolder, logDays, logFolderName, logNamePattern } from "./logs.mjs";
+import { PROBE_TIMEOUT_MS, PROCESS_VERSION_CACHE, diagnose, readVersion } from "./resolve.mjs";
 import { recordUse } from "./usage.mjs";
 
 /** The real effects. A test replaces any of them. */
@@ -50,13 +51,12 @@ function readTempFiles(paths) {
 }
 
 /**
- * Write the raw output of the target to the log file.
+ * Write the raw output of the target to the log file in the private folder.
  * The file mode is 0600: the output can hold private code.
  * @returns {string|null} The path, or null when the write failed.
  */
-function writeLog(deps, request, result) {
+function writeLog(deps, folder, request, result) {
 	try {
-		const folder = join(deps.tmpRoot, "harness-dispatch");
 		mkdirSync(folder, { recursive: true });
 		const file = join(folder, `${request.to}-${deps.randomId()}.log`);
 		// The envelope `exit_code` is the code of hd. The raw code of the target is kept here.
@@ -81,6 +81,13 @@ export async function dispatch(request, overrides = {}) {
 	let started = false;
 	const envelope = await runTask(request, deps, () => (started = true));
 	if (started) recordUse(deps.env, envelope, deps.now());
+	// At the end, so that the cleanup does not delay the start of the target.
+	// `cleanupLogs` never throws. It looks only in the private log folder.
+	cleanupLogs(join(deps.tmpRoot, logFolderName(deps.userKey)), {
+		pattern: logNamePattern(HARNESSES.map((adapter) => adapter.id)),
+		days: logDays(deps.env),
+		nowMs: deps.now(),
+	});
 	return envelope;
 }
 
@@ -112,7 +119,15 @@ async function runTask(request, deps, onStart) {
 	if (found.state !== "ok") return fail(found.state, found.message);
 
 	// Temp files live in one folder for this run. The folder is deleted at the end.
-	const runFolder = join(deps.tmpRoot, "harness-dispatch", `run-${deps.randomId()}`);
+	// The private folder (mode 0700 on POSIX) also holds the logs of this user.
+	let privateFolder;
+	try {
+		privateFolder = ensureLogFolder(deps.tmpRoot, deps.userKey);
+	} catch {
+		// No safe folder: use the plain name. A write error then shows where it fails.
+		privateFolder = join(deps.tmpRoot, logFolderName(deps.userKey));
+	}
+	const runFolder = join(privateFolder, `run-${deps.randomId()}`);
 	const ctx = {
 		env: deps.env,
 		request,
@@ -144,7 +159,7 @@ async function runTask(request, deps, onStart) {
 			killTree: true,
 		});
 		if (!result.spawnError) onStart();
-		const logFile = writeLog(deps, request, result);
+		const logFile = writeLog(deps, privateFolder, request, result);
 		const duration = deps.now() - startedAt;
 		const after = { log_file: logFile, duration_ms: duration };
 
@@ -204,10 +219,11 @@ export async function listTargets(overrides = {}) {
 	const targets = [];
 	for (const adapter of HARNESSES) {
 		const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
-		const entry = { id: adapter.id, name: adapter.name, cli: adapter.cli, installed: found.state !== "not-installed", startable: false, executable: null, via: null, version: null };
+		const entry = { id: adapter.id, name: adapter.name, cli: adapter.cli, installed: found.state !== "not-installed", startable: false, probe: null, executable: null, via: null, version: null };
 		if (found.state === "ok") {
 			const probe = await readVersion(found, deps.exec, adapter.versionArgs, deps.versionCache);
-			Object.assign(entry, { startable: probe.startable, executable: found.command, via: found.via, version: probe.version });
+			// `probe: "slow"` means no answer in time, twice. `startable` is then null (unknown), not false.
+			Object.assign(entry, { startable: probe.startable, probe: probe.probe, executable: found.command, via: found.via, version: probe.version });
 		}
 		targets.push(entry);
 	}
@@ -217,7 +233,8 @@ export async function listTargets(overrides = {}) {
 /**
  * `doctor`: installed, startable, signed in. No model call.
  * `authenticated` is true, false, or null (unknown: the target has no check).
- * The exit code follows the worst target: 3 not available, 1 not signed in.
+ * The exit code follows the worst target: 3 not available, 1 not signed in or
+ * too slow to answer (`probe: "slow"`).
  */
 export async function doctor(selection, overrides = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
@@ -225,7 +242,7 @@ export async function doctor(selection, overrides = {}) {
 	const checks = [];
 	for (const adapter of adapters) {
 		const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
-		const check = { id: adapter.id, installed: found.state !== "not-installed", startable: false, authenticated: null, version: null, notes: [] };
+		const check = { id: adapter.id, installed: found.state !== "not-installed", startable: false, probe: null, authenticated: null, version: null, notes: [] };
 		if (found.state !== "ok") {
 			check.notes.push(found.message);
 			checks.push(check);
@@ -233,8 +250,14 @@ export async function doctor(selection, overrides = {}) {
 		}
 		const probe = await readVersion(found, deps.exec, adapter.versionArgs, deps.versionCache);
 		check.startable = probe.startable;
+		check.probe = probe.probe;
 		check.version = probe.version;
-		if (!probe.startable) check.notes.push(`${adapter.name} did not answer --version.`);
+		if (found.slowCopies > 0) {
+			check.notes.push(`${found.slowCopies} other copy of ${adapter.name} did not answer --version in time. It was left out of the version comparison.`);
+		}
+		if (probe.probe === "slow") {
+			check.notes.push(`${adapter.name} did not answer --version within ${PROBE_TIMEOUT_MS / 1000} seconds, in two tries. A first start can be slow. Run \`hd doctor\` again.`);
+		} else if (!probe.startable) check.notes.push(`${adapter.name} did not answer --version.`);
 		else if (adapter.authCheck) {
 			const result = await deps.exec(found.command, [...found.prefixArgs, ...adapter.authCheck.args], { timeoutMs: 20_000, killTree: true });
 			check.authenticated = result.spawnError || result.timedOut ? null : adapter.authCheck.parse(result);
@@ -244,9 +267,12 @@ export async function doctor(selection, overrides = {}) {
 		}
 		checks.push(check);
 	}
-	const unavailable = checks.some((check) => !check.installed || !check.startable);
+	// A slow target is unknown, not broken: it is not "unavailable" (exit 3).
+	// It is not "ok" either, so it gives exit code 1 until a later run answers.
+	const unavailable = checks.some((check) => !check.installed || check.startable === false);
 	const signedOut = checks.some((check) => check.authenticated === false);
-	return { schema: SCHEMA, ok: !unavailable && !signedOut, command: "doctor", exit_code: unavailable ? 3 : signedOut ? 1 : 0, targets: checks };
+	const slow = checks.some((check) => check.probe === "slow");
+	return { schema: SCHEMA, ok: !unavailable && !signedOut && !slow, command: "doctor", exit_code: unavailable ? 3 : signedOut || slow ? 1 : 0, targets: checks };
 }
 
 /** `models`: the model ids of a target, where its CLI can list them. */

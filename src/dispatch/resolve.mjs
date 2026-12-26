@@ -205,7 +205,9 @@ export function overrideName(adapter) {
  * 2. Else the candidates of the adapter (`candidates(env)`, or the one result
  *    of `resolve(env)`). With more than one, each gets `--version` one time for
  *    each cache, and the highest version wins. A candidate that cannot answer
- *    is skipped. A tie goes to the earlier candidate.
+ *    is skipped. A candidate that is too slow (see `probeVersion`) has no
+ *    version: it is skipped in the comparison, and the result counts it in
+ *    `slowCopies`. A tie goes to the earlier candidate.
  *
  * @param {object} [options]
  * @param {Function} [options.exec]  `execute` or a test double, for the version probe.
@@ -247,13 +249,16 @@ export async function diagnose(adapter, env = process.env, { exec, versionCache 
 	if (candidates.length === 1 || !exec) return { state: "ok", ...candidates[0] };
 
 	const probes = await Promise.all(candidates.map((candidate) => readVersion(candidate, exec, adapter.versionArgs, versionCache)));
+	// A slow copy has no version, so it cannot be compared. It is not dropped
+	// without a word: `slowCopies` counts it, and `doctor` says so.
+	const slowCopies = probes.filter((probe) => probe.probe === "slow").length;
 	let best = -1;
 	for (let i = 0; i < candidates.length; i++) {
 		if (!probes[i].startable) continue;
 		if (best < 0 || compareVersions(probes[i].version, probes[best].version) > 0) best = i;
 	}
-	if (best < 0) return { state: "ok", ...candidates[0] };
-	return { state: "ok", ...candidates[best], version: probes[best].version };
+	if (best < 0) return { state: "ok", ...candidates[0], slowCopies };
+	return { state: "ok", ...candidates[best], version: probes[best].version, slowCopies };
 }
 
 /**
@@ -274,9 +279,29 @@ export async function readVersion(found, exec, versionArgs = ["--version"], cach
 	return pending;
 }
 
+/**
+ * Limit of one `--version` run. A first start of a target can take long: the
+ * live evidence is 52 seconds for `agy --version` (a first start after an
+ * install or an update). The earlier limit of 20 seconds made such a target
+ * look broken.
+ */
+export const PROBE_TIMEOUT_MS = 60_000;
+
+/**
+ * One probe, with one more try after a timeout. The first run often warms the
+ * program, so the second run is fast. A probe that is slow on both tries is not
+ * a broken target: it gives `probe: "slow"` and `startable: null` (unknown).
+ *
+ * @returns {Promise<{ startable: boolean | null, version: string | null, probe: "ok" | "slow" | "failed" }>}
+ */
 async function probeVersion(found, exec, versionArgs) {
-	const result = await exec(found.command, [...found.prefixArgs, ...versionArgs], { timeoutMs: 20_000, killTree: true });
-	if (result.spawnError || result.timedOut) return { startable: false, version: null };
+	const args = [...found.prefixArgs, ...versionArgs];
+	const run = () => exec(found.command, args, { timeoutMs: PROBE_TIMEOUT_MS, killTree: true });
+	let result = await run();
+	if (result.timedOut && !result.spawnError) result = await run();
+	if (result.spawnError) return { startable: false, version: null, probe: "failed" };
+	if (result.timedOut) return { startable: null, version: null, probe: "slow" };
 	const match = /(\d+\.\d+\.\d+(?:[-+][\w.]+)?)/.exec(`${result.stdout}\n${result.stderr}`);
-	return { startable: result.code === 0, version: match ? match[1] : null };
+	const startable = result.code === 0;
+	return { startable, version: match ? match[1] : null, probe: startable ? "ok" : "failed" };
 }

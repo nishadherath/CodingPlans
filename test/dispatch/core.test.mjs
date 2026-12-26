@@ -49,13 +49,13 @@ test("envelope has the fields and the order of the contract", () => {
 		"truncated", "usage", "cost_usd", "duration_ms", "exit_code", "error", "denied_actions", "log_file",
 	]);
 	assert.equal(envelope.schema, "harness-dispatch/1");
-	assert.deepEqual(Object.keys(envelope.usage), ["input_tokens", "output_tokens", "cache_read_tokens", "reasoning_tokens", "total_tokens"]);
+	assert.deepEqual(Object.keys(envelope.usage), ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "total_tokens"]);
 	assert.equal(envelope.ok, true);
 	assert.equal(envelope.exit_code, 0);
 });
 
 test("a usage field that the target does not report is null, never estimated", () => {
-	assert.deepEqual(normalizeUsage({ input_tokens: 5 }), { input_tokens: 5, output_tokens: null, cache_read_tokens: null, reasoning_tokens: null, total_tokens: null });
+	assert.deepEqual(normalizeUsage({ input_tokens: 5 }), { input_tokens: 5, output_tokens: null, cache_read_tokens: null, cache_write_tokens: null, reasoning_tokens: null, total_tokens: null });
 	assert.equal(normalizeUsage({ input_tokens: "5" }).input_tokens, null);
 	assert.equal(normalizeUsage(undefined).total_tokens, null);
 });

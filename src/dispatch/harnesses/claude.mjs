@@ -81,7 +81,7 @@ const adapter = {
 			return failure("bad-output", "Claude Code did not print one JSON object on stdout.");
 		}
 
-		const usage = object.usage ?? {};
+		const usage = claudeUsage(object);
 		const models = Object.keys(object.modelUsage ?? {});
 		const common = {
 			// Each denied tool call of the run: `{ tool_name, tool_use_id, tool_input }`.
@@ -90,9 +90,10 @@ const adapter = {
 			model: models.length === 1 ? models[0] : null,
 			cost_usd: pickNumber(object.total_cost_usd),
 			usage: {
-				input_tokens: pickNumber(usage.input_tokens),
-				output_tokens: pickNumber(usage.output_tokens),
-				cache_read_tokens: pickNumber(usage.cache_read_input_tokens),
+				input_tokens: usage.input,
+				output_tokens: usage.output,
+				cache_read_tokens: usage.cacheRead,
+				cache_write_tokens: usage.cacheWrite,
 				reasoning_tokens: null,
 				total_tokens: null,
 			},
@@ -131,6 +132,39 @@ const adapter = {
 		},
 	},
 };
+
+/**
+ * The token counts of a Claude result.
+ *
+ * The normal source is `usage`. A run that stops at the cost cap prints `usage`
+ * with only zeros, and the real counts are in `modelUsage` (live proof:
+ * fixture real-budget-stop, 29,788 cache write tokens). So when `usage` has no
+ * positive count and `modelUsage` has one, the counts are the sums over the
+ * models of `modelUsage`. A run that `usage` reports correctly keeps its
+ * numbers: `usage` of a resumed run is the last turn only, `modelUsage` the
+ * whole run, and the meaning of the field does not change.
+ */
+function claudeUsage(object) {
+	const usage = object.usage ?? {};
+	const own = {
+		input: pickNumber(usage.input_tokens),
+		output: pickNumber(usage.output_tokens),
+		cacheRead: pickNumber(usage.cache_read_input_tokens),
+		cacheWrite: pickNumber(usage.cache_creation_input_tokens),
+	};
+	const positive = (value) => typeof value === "number" && value > 0;
+	if (Object.values(own).some(positive)) return own;
+
+	const perModel = Object.values(object.modelUsage ?? {}).filter((entry) => entry && typeof entry === "object");
+	// A sum stays null when no model reports the field.
+	const sum = (key) =>
+		perModel.reduce((total, entry) => {
+			const value = pickNumber(entry[key]);
+			return value === null ? total : (total ?? 0) + value;
+		}, null);
+	const fromModels = { input: sum("inputTokens"), output: sum("outputTokens"), cacheRead: sum("cacheReadInputTokens"), cacheWrite: sum("cacheCreationInputTokens") };
+	return Object.values(fromModels).some(positive) ? fromModels : own;
+}
 
 function failure(code, message) {
 	return { ok: false, text: "", session_id: null, usage: null, structured: null, cost_usd: null, model: null, error: { code, message } };

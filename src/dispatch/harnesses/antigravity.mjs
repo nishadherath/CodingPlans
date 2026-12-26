@@ -91,6 +91,8 @@ const adapter = {
 				input_tokens: pickNumber(usage.input_tokens),
 				output_tokens: pickNumber(usage.output_tokens),
 				cache_read_tokens: pickNumber(usage.cache_read_tokens),
+				// Antigravity prints no cache write count (checked in the real fixtures).
+				cache_write_tokens: null,
 				reasoning_tokens: pickNumber(usage.thinking_tokens),
 				total_tokens: pickNumber(usage.total_tokens),
 			},

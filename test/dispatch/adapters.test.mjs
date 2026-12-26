@@ -73,7 +73,7 @@ test("claude parseOutput: success", () => {
 	assert.equal(parsed.session_id, "11111111-2222-3333-4444-555555555555");
 	assert.equal(parsed.cost_usd, 0.0123);
 	assert.equal(parsed.model, "claude-sonnet-5-5");
-	assert.deepEqual(parsed.usage, { input_tokens: 12, output_tokens: 5, cache_read_tokens: 3000, reasoning_tokens: null, total_tokens: null });
+	assert.deepEqual(parsed.usage, { input_tokens: 12, output_tokens: 5, cache_read_tokens: 3000, cache_write_tokens: 100, reasoning_tokens: null, total_tokens: null });
 });
 
 test("claude parseOutput: an array of messages uses the last result", () => {
@@ -147,7 +147,7 @@ test("codex parseOutput: the -o file is the answer, events give id and usage", (
 	assert.equal(parsed.ok, true);
 	assert.equal(parsed.text, "Final from file");
 	assert.equal(parsed.session_id, "0199a213-81c0-7800-8aa1-bbab2a035a53");
-	assert.deepEqual(parsed.usage, { input_tokens: 24763, output_tokens: 122, cache_read_tokens: 24448, reasoning_tokens: 64, total_tokens: null });
+	assert.deepEqual(parsed.usage, { input_tokens: 24763, output_tokens: 122, cache_read_tokens: 24448, cache_write_tokens: null, reasoning_tokens: 64, total_tokens: null });
 	assert.equal(parsed.cost_usd, null);
 });
 
@@ -237,7 +237,7 @@ test("antigravity parseOutput: success maps thinking tokens to reasoning tokens"
 	assert.equal(parsed.ok, true);
 	assert.equal(parsed.text, "OK from agy");
 	assert.equal(parsed.session_id, "conv-123");
-	assert.deepEqual(parsed.usage, { input_tokens: 50, output_tokens: 7, cache_read_tokens: 30, reasoning_tokens: 11, total_tokens: 98 });
+	assert.deepEqual(parsed.usage, { input_tokens: 50, output_tokens: 7, cache_read_tokens: 30, cache_write_tokens: null, reasoning_tokens: 11, total_tokens: 98 });
 });
 
 test("antigravity parseOutput: good only with exit 0 and status SUCCESS", () => {
@@ -295,7 +295,7 @@ test("antigravity real output: success", () => {
 	assert.equal(parsed.ok, true);
 	assert.equal(parsed.text, "OK", "the final newline is removed");
 	assert.equal(parsed.session_id, "dc0f94f7-4854-4e1b-b050-a831c3aa8aae");
-	assert.deepEqual(parsed.usage, { input_tokens: 22362, output_tokens: 634, cache_read_tokens: 0, reasoning_tokens: 632, total_tokens: 22996 });
+	assert.deepEqual(parsed.usage, { input_tokens: 22362, output_tokens: 634, cache_read_tokens: 0, cache_write_tokens: null, reasoning_tokens: 632, total_tokens: 22996 });
 });
 
 // ------------------------------------------------ H3 part 1: live fixtures
@@ -406,7 +406,7 @@ test("claude real output: success", () => {
 	assert.equal(parsed.session_id, "61fc0964-fd26-4934-a1f1-4e3b570a133d");
 	assert.equal(parsed.model, "claude-haiku-5-5", "the one key of modelUsage");
 	assert.equal(parsed.cost_usd, 0.00585489);
-	assert.deepEqual(parsed.usage, { input_tokens: 2, output_tokens: 4, cache_read_tokens: 28989, reasoning_tokens: null, total_tokens: null });
+	assert.deepEqual(parsed.usage, { input_tokens: 2, output_tokens: 4, cache_read_tokens: 28989, cache_write_tokens: 27814, reasoning_tokens: null, total_tokens: null });
 	assert.deepEqual(parsed.denied_actions ?? [], []);
 });
 
@@ -442,7 +442,7 @@ test("codex real output: success from the events", () => {
 	assert.equal(parsed.ok, true);
 	assert.equal(parsed.text, "OK");
 	assert.equal(parsed.session_id, "01a1f682-9b56-7512-bee1-3132576e60f4");
-	assert.deepEqual(parsed.usage, { input_tokens: 22328, output_tokens: 5, cache_read_tokens: 11648, reasoning_tokens: 0, total_tokens: null });
+	assert.deepEqual(parsed.usage, { input_tokens: 22328, output_tokens: 5, cache_read_tokens: 11648, cache_write_tokens: 0, reasoning_tokens: 0, total_tokens: null });
 });
 
 test("codex real output: a resumed session", () => {

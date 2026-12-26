@@ -8,9 +8,9 @@ const { resolve, join, delimiter, dirname, isAbsolute } = __imp_0_node_path;
 import * as __imp_1_node_child_process from "node:child_process";
 const { spawn } = __imp_1_node_child_process;
 import * as __imp_2_node_fs from "node:fs";
-const { accessSync, constants, existsSync, readdirSync, statSync, readFileSync, appendFileSync, mkdirSync, rmSync, writeFileSync } = __imp_2_node_fs;
+const { accessSync, constants, existsSync, readdirSync, statSync, readFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, unlinkSync, appendFileSync, rmSync, writeFileSync } = __imp_2_node_fs;
 import * as __imp_3_node_os from "node:os";
-const { homedir, tmpdir } = __imp_3_node_os;
+const { homedir, userInfo, tmpdir } = __imp_3_node_os;
 
 let __ns_src_dispatch_parse_mjs;
 let __ns_src_dispatch_envelope_mjs;
@@ -23,6 +23,7 @@ let __ns_src_dispatch_harnesses_antigravity_mjs;
 let __ns_src_dispatch_harnesses_claude_mjs;
 let __ns_src_dispatch_harnesses_codex_mjs;
 let __ns_src_dispatch_harnesses_index_mjs;
+let __ns_src_dispatch_logs_mjs;
 let __ns_src_dispatch_usage_mjs;
 let __ns_src_dispatch_index_mjs;
 let __ns_src_dispatch_cli_mjs;
@@ -251,6 +252,7 @@ function normalizeUsage(usage = {}) {
 		input_tokens: number(usage.input_tokens),
 		output_tokens: number(usage.output_tokens),
 		cache_read_tokens: number(usage.cache_read_tokens),
+		cache_write_tokens: number(usage.cache_write_tokens),
 		reasoning_tokens: number(usage.reasoning_tokens),
 		total_tokens: number(usage.total_tokens),
 	};
@@ -1244,7 +1246,9 @@ function overrideName(adapter) {
  * 2. Else the candidates of the adapter (`candidates(env)`, or the one result
  *    of `resolve(env)`). With more than one, each gets `--version` one time for
  *    each cache, and the highest version wins. A candidate that cannot answer
- *    is skipped. A tie goes to the earlier candidate.
+ *    is skipped. A candidate that is too slow (see `probeVersion`) has no
+ *    version: it is skipped in the comparison, and the result counts it in
+ *    `slowCopies`. A tie goes to the earlier candidate.
  *
  * @param {object} [options]
  * @param {Function} [options.exec]  `execute` or a test double, for the version probe.
@@ -1286,13 +1290,16 @@ async function diagnose(adapter, env = process.env, { exec, versionCache = PROCE
 	if (candidates.length === 1 || !exec) return { state: "ok", ...candidates[0] };
 
 	const probes = await Promise.all(candidates.map((candidate) => readVersion(candidate, exec, adapter.versionArgs, versionCache)));
+	// A slow copy has no version, so it cannot be compared. It is not dropped
+	// without a word: `slowCopies` counts it, and `doctor` says so.
+	const slowCopies = probes.filter((probe) => probe.probe === "slow").length;
 	let best = -1;
 	for (let i = 0; i < candidates.length; i++) {
 		if (!probes[i].startable) continue;
 		if (best < 0 || compareVersions(probes[i].version, probes[best].version) > 0) best = i;
 	}
-	if (best < 0) return { state: "ok", ...candidates[0] };
-	return { state: "ok", ...candidates[best], version: probes[best].version };
+	if (best < 0) return { state: "ok", ...candidates[0], slowCopies };
+	return { state: "ok", ...candidates[best], version: probes[best].version, slowCopies };
 }
 
 /**
@@ -1313,13 +1320,33 @@ async function readVersion(found, exec, versionArgs = ["--version"], cache) {
 	return pending;
 }
 
+/**
+ * Limit of one `--version` run. A first start of a target can take long: the
+ * live evidence is 52 seconds for `agy --version` (a first start after an
+ * install or an update). The earlier limit of 20 seconds made such a target
+ * look broken.
+ */
+const PROBE_TIMEOUT_MS = 60_000;
+
+/**
+ * One probe, with one more try after a timeout. The first run often warms the
+ * program, so the second run is fast. A probe that is slow on both tries is not
+ * a broken target: it gives `probe: "slow"` and `startable: null` (unknown).
+ *
+ * @returns {Promise<{ startable: boolean | null, version: string | null, probe: "ok" | "slow" | "failed" }>}
+ */
 async function probeVersion(found, exec, versionArgs) {
-	const result = await exec(found.command, [...found.prefixArgs, ...versionArgs], { timeoutMs: 20_000, killTree: true });
-	if (result.spawnError || result.timedOut) return { startable: false, version: null };
+	const args = [...found.prefixArgs, ...versionArgs];
+	const run = () => exec(found.command, args, { timeoutMs: PROBE_TIMEOUT_MS, killTree: true });
+	let result = await run();
+	if (result.timedOut && !result.spawnError) result = await run();
+	if (result.spawnError) return { startable: false, version: null, probe: "failed" };
+	if (result.timedOut) return { startable: null, version: null, probe: "slow" };
 	const match = /(\d+\.\d+\.\d+(?:[-+][\w.]+)?)/.exec(`${result.stdout}\n${result.stderr}`);
-	return { startable: result.code === 0, version: match ? match[1] : null };
+	const startable = result.code === 0;
+	return { startable, version: match ? match[1] : null, probe: startable ? "ok" : "failed" };
 }
-return { PROCESS_VERSION_CACHE, resolveAll, resolveNamed, codexCandidates, parseCmdShim, resolveNpmShims, resolveNpmShim, compareVersions, overrideName, diagnose, readVersion };
+return { PROCESS_VERSION_CACHE, resolveAll, resolveNamed, codexCandidates, parseCmdShim, resolveNpmShims, resolveNpmShim, compareVersions, overrideName, diagnose, readVersion, PROBE_TIMEOUT_MS };
 })();
 
 // ======================================================================
@@ -1418,6 +1445,8 @@ const adapter = {
 				input_tokens: pickNumber(usage.input_tokens),
 				output_tokens: pickNumber(usage.output_tokens),
 				cache_read_tokens: pickNumber(usage.cache_read_tokens),
+				// Antigravity prints no cache write count (checked in the real fixtures).
+				cache_write_tokens: null,
 				reasoning_tokens: pickNumber(usage.thinking_tokens),
 				total_tokens: pickNumber(usage.total_tokens),
 			},
@@ -1563,7 +1592,7 @@ const adapter = {
 			return failure("bad-output", "Claude Code did not print one JSON object on stdout.");
 		}
 
-		const usage = object.usage ?? {};
+		const usage = claudeUsage(object);
 		const models = Object.keys(object.modelUsage ?? {});
 		const common = {
 			// Each denied tool call of the run: `{ tool_name, tool_use_id, tool_input }`.
@@ -1572,9 +1601,10 @@ const adapter = {
 			model: models.length === 1 ? models[0] : null,
 			cost_usd: pickNumber(object.total_cost_usd),
 			usage: {
-				input_tokens: pickNumber(usage.input_tokens),
-				output_tokens: pickNumber(usage.output_tokens),
-				cache_read_tokens: pickNumber(usage.cache_read_input_tokens),
+				input_tokens: usage.input,
+				output_tokens: usage.output,
+				cache_read_tokens: usage.cacheRead,
+				cache_write_tokens: usage.cacheWrite,
 				reasoning_tokens: null,
 				total_tokens: null,
 			},
@@ -1613,6 +1643,39 @@ const adapter = {
 		},
 	},
 };
+
+/**
+ * The token counts of a Claude result.
+ *
+ * The normal source is `usage`. A run that stops at the cost cap prints `usage`
+ * with only zeros, and the real counts are in `modelUsage` (live proof:
+ * fixture real-budget-stop, 29,788 cache write tokens). So when `usage` has no
+ * positive count and `modelUsage` has one, the counts are the sums over the
+ * models of `modelUsage`. A run that `usage` reports correctly keeps its
+ * numbers: `usage` of a resumed run is the last turn only, `modelUsage` the
+ * whole run, and the meaning of the field does not change.
+ */
+function claudeUsage(object) {
+	const usage = object.usage ?? {};
+	const own = {
+		input: pickNumber(usage.input_tokens),
+		output: pickNumber(usage.output_tokens),
+		cacheRead: pickNumber(usage.cache_read_input_tokens),
+		cacheWrite: pickNumber(usage.cache_creation_input_tokens),
+	};
+	const positive = (value) => typeof value === "number" && value > 0;
+	if (Object.values(own).some(positive)) return own;
+
+	const perModel = Object.values(object.modelUsage ?? {}).filter((entry) => entry && typeof entry === "object");
+	// A sum stays null when no model reports the field.
+	const sum = (key) =>
+		perModel.reduce((total, entry) => {
+			const value = pickNumber(entry[key]);
+			return value === null ? total : (total ?? 0) + value;
+		}, null);
+	const fromModels = { input: sum("inputTokens"), output: sum("outputTokens"), cacheRead: sum("cacheReadInputTokens"), cacheWrite: sum("cacheCreationInputTokens") };
+	return Object.values(fromModels).some(positive) ? fromModels : own;
+}
 
 function failure(code, message) {
 	return { ok: false, text: "", session_id: null, usage: null, structured: null, cost_usd: null, model: null, error: { code, message } };
@@ -1771,6 +1834,8 @@ const adapter = {
 				input_tokens: pickNumber(usage.input_tokens),
 				output_tokens: pickNumber(usage.output_tokens),
 				cache_read_tokens: pickNumber(usage.cached_input_tokens, usage.cache_read_input_tokens, usage.cache_read_tokens),
+				// Newer Codex versions print `cache_write_input_tokens`. An older one does not: null.
+				cache_write_tokens: pickNumber(usage.cache_write_input_tokens),
 				reasoning_tokens: pickNumber(usage.reasoning_output_tokens, usage.reasoning_tokens),
 				total_tokens: pickNumber(usage.total_tokens),
 			},
@@ -1845,6 +1910,135 @@ return { HARNESSES, TARGET_IDS, getHarness };
 })();
 
 // ======================================================================
+// src/dispatch/logs.mjs
+__ns_src_dispatch_logs_mjs = (() => {
+// The log folder of `hd`: where it is, how it is made private, how old logs go.
+//
+// Why a per-user folder: a log holds the raw output of a target, and that can
+// hold private code. The old shared folder `<tmpdir>/harness-dispatch` had the
+// default mode, and a second user of the machine could read it or plant a
+// link in it. A name with the user in it, made with mode 0700 and checked
+// when it already exists, closes that gap on POSIX. On Windows the mode has no
+// effect: the access rules of the temporary folder of the user protect it.
+//
+// Why a cleanup: nothing deleted the logs, so they grew without a limit. The
+// cleanup is deliberately narrow, because a delete in a shared temporary
+// folder is a risk. It looks only in the log folder, takes only a regular file
+// (never a link, never a folder) whose name is exactly that of an `hd` log, and
+// only when the file is older than the limit. Any error is ignored: the
+// cleanup must never fail a run.
+
+
+
+
+
+/** Logs older than this many days are deleted. */
+const LOG_DAYS_DEFAULT = 7;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The age limit in days. The variable HARNESS_DISPATCH_LOG_DAYS overrides it:
+ * `0` turns the cleanup off, a positive integer sets the days. Any other value
+ * is a mistake of the user, and the default applies.
+ */
+function logDays(env = {}) {
+	const text = String(env.HARNESS_DISPATCH_LOG_DAYS ?? "").trim();
+	return /^\d+$/.test(text) ? Number(text) : LOG_DAYS_DEFAULT;
+}
+
+/** The part of the folder name that names the user: the numeric id on POSIX, else the account name. */
+function defaultUserKey() {
+	try {
+		if (typeof process.getuid === "function") return String(process.getuid());
+		return userInfo().username || "user";
+	} catch {
+		return "user";
+	}
+}
+
+/** The folder name of a user. A character outside a safe set cannot change the path. */
+function logFolderName(userKey) {
+	const safe = String(userKey ?? "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64) || "user";
+	return `harness-dispatch-${safe}`;
+}
+
+/**
+ * Make the private log folder, or check the one that exists.
+ *
+ * A folder that is not ours is not used: a link, a file, or (POSIX) a folder of
+ * another user. Then a new folder with a random name is made with `mkdtemp`.
+ *
+ * @returns {string} The folder path. It throws when no folder can be made.
+ */
+function ensureLogFolder(tmpRoot, userKey = defaultUserKey()) {
+	mkdirSync(tmpRoot, { recursive: true });
+	const name = logFolderName(userKey);
+	const folder = join(tmpRoot, name);
+	try {
+		mkdirSync(folder, { mode: 0o700 });
+		return folder;
+	} catch (error) {
+		if (error.code !== "EEXIST") throw error;
+	}
+	const info = lstatSync(folder);
+	const mine = info.isDirectory() && !info.isSymbolicLink() && (typeof process.getuid !== "function" || info.uid === process.getuid());
+	if (!mine) return mkdtempSync(join(tmpRoot, `${name}-`));
+	// A folder that an older run made with a loose mode: close it.
+	if (process.platform !== "win32" && (info.mode & 0o077) !== 0) chmodSync(folder, 0o700);
+	return folder;
+}
+
+/**
+ * The exact name of an `hd` log: `<target>-<time>-<random>.log`, with the
+ * target ids that `hd` knows. A file of another program does not match.
+ */
+function logNamePattern(targetIds) {
+	const ids = targetIds.map((id) => id.replace(/[^a-z0-9]/gi, "")).filter(Boolean).join("|");
+	return new RegExp(`^(?:${ids})-[0-9a-z]+-[0-9a-z]+\\.log$`);
+}
+
+/**
+ * Delete the old logs of the folder. It never throws.
+ *
+ * @param {string} folder  The log folder. Nothing outside it is touched.
+ * @param {object} options
+ * @param {RegExp} options.pattern  See `logNamePattern`.
+ * @param {number} options.days  Age limit. 0 does nothing.
+ * @param {number} options.nowMs
+ * @returns {number} How many files were deleted.
+ */
+function cleanupLogs(folder, { pattern, days, nowMs }) {
+	if (!(days > 0)) return 0;
+	let deleted = 0;
+	try {
+		const limit = nowMs - days * DAY_MS;
+		// The folder itself must not be a link: a read would follow it out of the folder.
+		const root = lstatSync(folder);
+		if (!root.isDirectory() || root.isSymbolicLink()) return 0;
+		for (const entry of readdirSync(folder, { withFileTypes: true })) {
+			// `Dirent` does not follow a link: a link is not a file here.
+			if (!entry.isFile() || !pattern.test(entry.name)) continue;
+			try {
+				const path = join(folder, entry.name);
+				// Check again at the moment of the delete: the entry can have changed.
+				const info = lstatSync(path);
+				if (!info.isFile() || info.isSymbolicLink() || info.mtimeMs >= limit) continue;
+				unlinkSync(path);
+				deleted += 1;
+			} catch {
+				// A file that cannot be deleted stays. The run goes on.
+			}
+		}
+	} catch {
+		// No folder, or no right to read it: nothing to do.
+	}
+	return deleted;
+}
+return { LOG_DAYS_DEFAULT, logDays, defaultUserKey, logFolderName, ensureLogFolder, logNamePattern, cleanupLogs };
+})();
+
+// ======================================================================
 // src/dispatch/usage.mjs
 __ns_src_dispatch_usage_mjs = (() => {
 // The use record: one JSON line for each run that started a target program.
@@ -1862,7 +2056,7 @@ __ns_src_dispatch_usage_mjs = (() => {
 const { SCHEMA } = __ns_src_dispatch_envelope_mjs;
 const { parseJsonLines, redact } = __ns_src_dispatch_parse_mjs;
 
-const TOKEN_FIELDS = ["input_tokens", "output_tokens", "cache_read_tokens", "reasoning_tokens", "total_tokens"];
+const TOKEN_FIELDS = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "total_tokens"];
 
 /**
  * The path of the record file, or null when there is none.
@@ -1980,7 +2174,8 @@ const { execute } = __ns_src_util_exec_mjs;
 const { SCHEMA, buildEnvelope, errorEnvelope, DispatchError, truncateText } = __ns_src_dispatch_envelope_mjs;
 const { checkDepth, withDepth } = __ns_src_dispatch_guard_mjs;
 const { HARNESSES, getHarness } = __ns_src_dispatch_harnesses_index_mjs;
-const { PROCESS_VERSION_CACHE, diagnose, readVersion } = __ns_src_dispatch_resolve_mjs;
+const { cleanupLogs, defaultUserKey, ensureLogFolder, logDays, logFolderName, logNamePattern } = __ns_src_dispatch_logs_mjs;
+const { PROBE_TIMEOUT_MS, PROCESS_VERSION_CACHE, diagnose, readVersion } = __ns_src_dispatch_resolve_mjs;
 const { recordUse } = __ns_src_dispatch_usage_mjs;
 
 /** The real effects. A test replaces any of them. */
@@ -2016,13 +2211,12 @@ function readTempFiles(paths) {
 }
 
 /**
- * Write the raw output of the target to the log file.
+ * Write the raw output of the target to the log file in the private folder.
  * The file mode is 0600: the output can hold private code.
  * @returns {string|null} The path, or null when the write failed.
  */
-function writeLog(deps, request, result) {
+function writeLog(deps, folder, request, result) {
 	try {
-		const folder = join(deps.tmpRoot, "harness-dispatch");
 		mkdirSync(folder, { recursive: true });
 		const file = join(folder, `${request.to}-${deps.randomId()}.log`);
 		// The envelope `exit_code` is the code of hd. The raw code of the target is kept here.
@@ -2047,6 +2241,13 @@ async function dispatch(request, overrides = {}) {
 	let started = false;
 	const envelope = await runTask(request, deps, () => (started = true));
 	if (started) recordUse(deps.env, envelope, deps.now());
+	// At the end, so that the cleanup does not delay the start of the target.
+	// `cleanupLogs` never throws. It looks only in the private log folder.
+	cleanupLogs(join(deps.tmpRoot, logFolderName(deps.userKey)), {
+		pattern: logNamePattern(HARNESSES.map((adapter) => adapter.id)),
+		days: logDays(deps.env),
+		nowMs: deps.now(),
+	});
 	return envelope;
 }
 
@@ -2078,7 +2279,15 @@ async function runTask(request, deps, onStart) {
 	if (found.state !== "ok") return fail(found.state, found.message);
 
 	// Temp files live in one folder for this run. The folder is deleted at the end.
-	const runFolder = join(deps.tmpRoot, "harness-dispatch", `run-${deps.randomId()}`);
+	// The private folder (mode 0700 on POSIX) also holds the logs of this user.
+	let privateFolder;
+	try {
+		privateFolder = ensureLogFolder(deps.tmpRoot, deps.userKey);
+	} catch {
+		// No safe folder: use the plain name. A write error then shows where it fails.
+		privateFolder = join(deps.tmpRoot, logFolderName(deps.userKey));
+	}
+	const runFolder = join(privateFolder, `run-${deps.randomId()}`);
 	const ctx = {
 		env: deps.env,
 		request,
@@ -2110,7 +2319,7 @@ async function runTask(request, deps, onStart) {
 			killTree: true,
 		});
 		if (!result.spawnError) onStart();
-		const logFile = writeLog(deps, request, result);
+		const logFile = writeLog(deps, privateFolder, request, result);
 		const duration = deps.now() - startedAt;
 		const after = { log_file: logFile, duration_ms: duration };
 
@@ -2170,10 +2379,11 @@ async function listTargets(overrides = {}) {
 	const targets = [];
 	for (const adapter of HARNESSES) {
 		const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
-		const entry = { id: adapter.id, name: adapter.name, cli: adapter.cli, installed: found.state !== "not-installed", startable: false, executable: null, via: null, version: null };
+		const entry = { id: adapter.id, name: adapter.name, cli: adapter.cli, installed: found.state !== "not-installed", startable: false, probe: null, executable: null, via: null, version: null };
 		if (found.state === "ok") {
 			const probe = await readVersion(found, deps.exec, adapter.versionArgs, deps.versionCache);
-			Object.assign(entry, { startable: probe.startable, executable: found.command, via: found.via, version: probe.version });
+			// `probe: "slow"` means no answer in time, twice. `startable` is then null (unknown), not false.
+			Object.assign(entry, { startable: probe.startable, probe: probe.probe, executable: found.command, via: found.via, version: probe.version });
 		}
 		targets.push(entry);
 	}
@@ -2183,7 +2393,8 @@ async function listTargets(overrides = {}) {
 /**
  * `doctor`: installed, startable, signed in. No model call.
  * `authenticated` is true, false, or null (unknown: the target has no check).
- * The exit code follows the worst target: 3 not available, 1 not signed in.
+ * The exit code follows the worst target: 3 not available, 1 not signed in or
+ * too slow to answer (`probe: "slow"`).
  */
 async function doctor(selection, overrides = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
@@ -2191,7 +2402,7 @@ async function doctor(selection, overrides = {}) {
 	const checks = [];
 	for (const adapter of adapters) {
 		const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
-		const check = { id: adapter.id, installed: found.state !== "not-installed", startable: false, authenticated: null, version: null, notes: [] };
+		const check = { id: adapter.id, installed: found.state !== "not-installed", startable: false, probe: null, authenticated: null, version: null, notes: [] };
 		if (found.state !== "ok") {
 			check.notes.push(found.message);
 			checks.push(check);
@@ -2199,8 +2410,14 @@ async function doctor(selection, overrides = {}) {
 		}
 		const probe = await readVersion(found, deps.exec, adapter.versionArgs, deps.versionCache);
 		check.startable = probe.startable;
+		check.probe = probe.probe;
 		check.version = probe.version;
-		if (!probe.startable) check.notes.push(`${adapter.name} did not answer --version.`);
+		if (found.slowCopies > 0) {
+			check.notes.push(`${found.slowCopies} other copy of ${adapter.name} did not answer --version in time. It was left out of the version comparison.`);
+		}
+		if (probe.probe === "slow") {
+			check.notes.push(`${adapter.name} did not answer --version within ${PROBE_TIMEOUT_MS / 1000} seconds, in two tries. A first start can be slow. Run \`hd doctor\` again.`);
+		} else if (!probe.startable) check.notes.push(`${adapter.name} did not answer --version.`);
 		else if (adapter.authCheck) {
 			const result = await deps.exec(found.command, [...found.prefixArgs, ...adapter.authCheck.args], { timeoutMs: 20_000, killTree: true });
 			check.authenticated = result.spawnError || result.timedOut ? null : adapter.authCheck.parse(result);
@@ -2210,9 +2427,12 @@ async function doctor(selection, overrides = {}) {
 		}
 		checks.push(check);
 	}
-	const unavailable = checks.some((check) => !check.installed || !check.startable);
+	// A slow target is unknown, not broken: it is not "unavailable" (exit 3).
+	// It is not "ok" either, so it gives exit code 1 until a later run answers.
+	const unavailable = checks.some((check) => !check.installed || check.startable === false);
 	const signedOut = checks.some((check) => check.authenticated === false);
-	return { schema: SCHEMA, ok: !unavailable && !signedOut, command: "doctor", exit_code: unavailable ? 3 : signedOut ? 1 : 0, targets: checks };
+	const slow = checks.some((check) => check.probe === "slow");
+	return { schema: SCHEMA, ok: !unavailable && !signedOut && !slow, command: "doctor", exit_code: unavailable ? 3 : signedOut || slow ? 1 : 0, targets: checks };
 }
 
 /** `models`: the model ids of a target, where its CLI can list them. */

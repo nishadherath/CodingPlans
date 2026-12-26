@@ -136,6 +136,8 @@ test("each started run appends one line with no content", async () => {
 		assert.equal(first.ok, true);
 		assert.equal(first.error, null);
 		assert.deepEqual(first.usage, envelope.usage);
+		// The order of the usage fields in the record is the order of the envelope.
+		assert.deepEqual(Object.keys(first.usage), ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "total_tokens"]);
 		assert.equal(first.cost_usd, envelope.cost_usd);
 		assert.equal(second.error, "timeout");
 		assert.equal(second.exit_code, 1);
@@ -200,7 +202,7 @@ test("hd usage gives totals by target and model", async () => {
 		assert.equal(out.skipped_lines, 2);
 		assert.deepEqual(out.totals[0], {
 			target: "claude", model: "a", runs: 2, failed: 1, duration_ms: 20,
-			input_tokens: 10, output_tokens: null, cache_read_tokens: null, reasoning_tokens: null, total_tokens: null,
+			input_tokens: 10, output_tokens: null, cache_read_tokens: null, cache_write_tokens: null, reasoning_tokens: null, total_tokens: null,
 			cost_usd: 0.3, runs_with_cost: 2,
 		});
 		assert.equal(out.totals[1].target, "codex");

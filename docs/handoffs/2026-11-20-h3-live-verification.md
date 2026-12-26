@@ -2,7 +2,7 @@
 stage: "H3 live verification and corrections"
 model: claude-sonnet-5-5
 effort: high
-status: in-progress
+status: complete
 created: 2026-11-20
 from: "Hub session (claude-fable-5-2)"
 ---
@@ -52,6 +52,8 @@ All runs used a scratch repository under `.hd-live/` with a `package.json` whose
 
 Conclusion: plan mode is advice to the model. It does not stop a command that an allow rule approves. `--sandbox` stops the write at the OS level and still lets read-only commands run. Decision: read access for Antigravity is `--mode plan --sandbox`.
 
+**Superseded (2026-12-26).** Run R1 (see "Final proof status") showed that `--sandbox` does not enforce read access. The mapping in force is `--mode plan` plus the deny rule `command(*)` in `--settings` (contract, section 7.3). Read this section as the history of the test, not as the decision.
+
 Also seen: `--mode plan` puts `/plan ` in front of the prompt (run A1 returned "/plan Reply with exactly: OK").
 
 ## Codex findings
@@ -76,7 +78,7 @@ Select the weakest candidate that writes no file and still answers a read-only q
 
 Evidence for each item is above. Add a test for each. Update `docs/design/harness-dispatch-contract.md` and `skill/harness-dispatch/SKILL.md` to match. Rebuild the bundles.
 
-1. **Antigravity read access.** `--access read` passes `--mode plan --sandbox`. `--access write` stays `--mode accept-edits`.
+1. **Antigravity read access.** `--access read` passes `--mode plan --sandbox`. `--access write` stays `--mode accept-edits`. (Superseded: the mapping in force uses a deny rule and no `--sandbox`. See the note above.)
 2. **Denied actions.** The `agy` JSON can hold `denied_actions` (array of `{action, display_name}`), and `stderr` then names the missing permission. When `response` is empty and `denied_actions` is not empty: `ok` false, exit 1, `error.code` `permission-denied`, and a message that names the denied actions and says that the operator can add an allow rule in the target's settings. Add the envelope field `denied_actions` (array of strings such as `"command: Bash"`, empty when none) for every target. Fixture: `antigravity/real-denied-action.stdout.json` and `.stderr.txt`.
 3. **Usage limit.** New `error.code` `usage-limit` (exit 1) when the target reports a usage or rate limit. Fixture: `codex/real-usage-limit.stdout.jsonl`. `SKILL.md`: do not dispatch again to that target after this code.
 4. **Codex binary selection.** `resolve` for `codex` collects these candidates: a real `codex.exe` on `PATH`, the npm shim entry, and `%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe`. It selects the candidate with the highest version (`--version`, compare numerically, a pre-release is lower than the same release). Run each `--version` one time for each process. `hd list` shows the selected path and version. Reason: finding 1 and 2 above.
@@ -161,7 +163,7 @@ Not testable: ZCode, OpenCode and Cline as the caller. No headless entry is know
 
 ## Open after part 2
 
-- Codex read access does not cover computer-use and connected apps. An operator decision is needed: accept and document, or let the installer add a Codex profile that disables those plugins.
+- Codex read access does not cover computer-use and connected apps. An operator decision is needed: accept and document, or let the installer add a Codex profile that disables those plugins. (Closed by part 3: feature flags and a server list switch them off in a read run. The built-in web tool stays.)
 - Codex as the caller: blocked by the Codex Windows sandbox (`node.exe`: access denied).
 - D6 and D7 (POSIX), from H2.
 

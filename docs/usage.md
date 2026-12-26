@@ -32,7 +32,9 @@ node <skill folder>/scripts/hd.mjs <command> ...                  # the installe
 Target ids: `claude`, `codex`, `antigravity`.
 
 `doctor` sets `authenticated` to `true`, `false` or `null`. `null` means that the target has no sign-in check. Antigravity has none, so its value is `null`.
-The exit code of `doctor` follows the worst target: 3 when a target is not available, 1 when a target is not signed in, else 0.
+The exit code of `doctor` follows the worst target: 3 when a target is not available, 1 when a target is not signed in or too slow to answer, else 0.
+
+`hd list` and `hd doctor` ask each target for its version. A first start of a target can be slow (52 seconds were seen for `agy`). So `hd` waits up to 60 seconds, and tries one more time after a timeout. A target that does not answer in time on both tries is `"probe": "slow"` with `"startable": null` (unknown). It is not "not startable". Run the command again: the second run is usually fast. `probe` is `"ok"` or `"failed"` for a target that answered. When a second copy of Codex is too slow, `doctor` says that it was left out of the version comparison.
 
 ## Flags of `run`
 
@@ -106,7 +108,7 @@ Each `run` prints the same fields, for a success and for a failure.
 | `text` | The final answer. |
 | `structured` | The parsed answer when you used `--schema`. Else `null`. |
 | `truncated` | `true` when `text` was cut at `--max-chars`. |
-| `usage` | `input_tokens`, `output_tokens`, `cache_read_tokens`, `reasoning_tokens`, `total_tokens`. A field that the target does not report is `null`. `hd` does not estimate. Claude Code writes tokens to its cache, and `hd` does not read that count. So `input_tokens` of a Claude run can be far below the real input. Use `cost_usd` to compare runs. |
+| `usage` | `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `reasoning_tokens`, `total_tokens`. A field that the target does not report is `null`. `hd` does not estimate. See [Token counts](#token-counts). |
 | `cost_usd` | The cost, only when the target reports it. Else `null`. |
 | `duration_ms` | Time of the run. |
 | `exit_code` | The exit code of `hd`. |
@@ -114,10 +116,22 @@ Each `run` prints the same fields, for a success and for a failure.
 | `denied_actions` | Actions that the target denied, for example `"command: Bash"`. `[]` when none. |
 | `log_file` | The raw `stdout` and `stderr` of the target. `null` when no file was written. |
 
-The log file is in the temporary folder of the operating system, in `harness-dispatch/`. It can hold private code. `hd` does not delete it. Delete it when you no longer need it.
+The log file is in a folder for your user in the temporary folder of the operating system: `harness-dispatch-<user id or name>/`. It can hold private code. At each `run`, `hd` deletes the logs in that folder that are older than 7 days. See [safety](safety.md#what-hd-writes-to-disk).
 The envelope holds no account email and no raw authentication text.
 
 A run that has an answer and a denied action is still `ok`. A run with no answer and a denied action is `permission-denied`.
+
+### Token counts
+
+Each count is `null` when the target does not report it.
+
+- Claude Code counts the tokens that it writes to the prompt cache apart from `input_tokens`. So `input_tokens` can be 2 while 56,000 tokens were written. `cache_write_tokens` is that count (`usage.cache_creation_input_tokens` of the Claude result). Add `input_tokens`, `cache_read_tokens` and `cache_write_tokens` to get the whole input of a run.
+- A Claude run that stops at the cost cap prints a `usage` of zeros. Then `hd` takes the counts from `modelUsage`, and sums them over the models. A run that `usage` reports with a positive count keeps those numbers.
+- Codex reports `cache_write_input_tokens` in newer versions. `hd` copies it. For an older version the field is `null`.
+- Antigravity reports no cache write count. The field is always `null`.
+
+The use record and `hd usage` use the same field names. A line that an earlier version wrote has no `cache_write_tokens`. It adds nothing to that total.
+Use `cost_usd` to compare the price of runs. It is set only for Claude Code.
 
 ## Exit codes and error codes
 
@@ -142,13 +156,14 @@ The cause and the action for each code are in [troubleshooting](troubleshooting.
 A dispatched agent can have this skill too. Without a guard, it could dispatch back, with no person at a prompt.
 `hd` passes `HARNESS_DISPATCH_DEPTH` plus 1 to the target. A `run` is refused with `depth-exceeded` (exit 4) when the depth is equal to or more than `HARNESS_DISPATCH_MAX_DEPTH`.
 The default maximum is 1. So a dispatched agent cannot dispatch. A depth that is not a number counts as the maximum.
+The guard is one environment variable. It stops an accident, such as a loop between two harnesses. It does not stop an intention: a caller that sets the variable can dispatch again. See [safety](safety.md#the-depth-guard).
 
 ## The use record
 
 After each `run` that started a target program, `hd` adds one JSON line to a file on your machine.
 The file is `~/.harness-dispatch/usage.jsonl`.
 
-A line holds: `ts`, `target`, `model`, `effort`, `access`, `ok`, `error` (the error code or `null`), `exit_code`, `duration_ms`, `usage` and `cost_usd`.
+A line holds: `ts`, `target`, `model`, `effort`, `access`, `ok`, `error` (the error code or `null`), `exit_code`, `duration_ms`, `usage` (with `cache_write_tokens`) and `cost_usd`.
 It holds no prompt, no answer, no file path, no session id and no e-mail address. The one free-text field is `model`, the text of `--model`: a value that is not a short model id is stored as `[other]`.
 One model can appear in more than one total: a run that names `sonnet`, and a run that reports the full id, are counted apart.
 A run that started no program (bad usage, depth guard, target not available) adds no line.
@@ -175,6 +190,7 @@ To turn the record off, or to move it, use the [environment variables](#environm
 | `HARNESS_DISPATCH_MAX_DEPTH` | The maximum depth. Default 1. |
 | `HARNESS_DISPATCH_USAGE` | `off`, `0`, `false` or `no` stops the use record. |
 | `HARNESS_DISPATCH_USAGE_FILE` | The path of the use record. Default `~/.harness-dispatch/usage.jsonl`. |
+| `HARNESS_DISPATCH_LOG_DAYS` | Age limit of log files in days. Default 7. `0` turns the cleanup off. A positive integer sets the days. Any other value gives the default. |
 
 Without the path variable, `hd` finds the program on `PATH` and in known folders. For `codex` it takes the highest version among all copies that it finds. `hd list` shows the one that it chose.
 
