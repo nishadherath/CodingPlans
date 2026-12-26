@@ -394,14 +394,7 @@ export function execute(command, args = [], options = {}) {
 			// The task is finished. A late timeout would hide its result.
 			clearTimeout(timer);
 			outputLimit = setTimeout(leaveOutput, outputLimitMs);
-			silence = setTimeout(() => {
-				// After a pause of this process the timer is due before the pipe is read.
-				// So let Node read one time, and look if that gave more output.
-				const length = stdout.length + stderr.length;
-				setImmediate(() => {
-					if (!killed && stdout.length + stderr.length === length) leaveOutput();
-				});
-			}, outputWaitMs);
+			silence = setTimeout(leaveOutput, outputWaitMs);
 		});
 		child.on("error", (error) => {
 			// ENOENT here is the exact failure this package exists to prevent.

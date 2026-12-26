@@ -69,19 +69,19 @@ const LIMIT_MS = 987_654;
 
 /**
  * Call `start` and hold the timer of exactly `ms` that it sets. `fire` runs its
- * callback now. `waits` is true until the code under test clears the timer.
+ * callback now. `timer` is what the code under test holds.
  */
 function holdTimer(ms, start) {
 	const realSetTimeout = globalThis.setTimeout;
+	const timer = {};
 	let held;
-	let timer;
 	globalThis.setTimeout = (callback, delay, ...rest) => {
 		if (delay !== ms) return realSetTimeout(callback, delay, ...rest);
 		held = callback;
-		return (timer = realSetTimeout(() => {}, 2 ** 31 - 1));
+		return timer;
 	};
 	try {
-		return { pending: start(), fire: () => held(), waits: () => timer.hasRef() };
+		return { pending: start(), fire: () => held(), timer };
 	} finally {
 		globalThis.setTimeout = realSetTimeout;
 	}
@@ -437,12 +437,16 @@ test("a caller of execute can end while a helper of the target holds the output"
 
 test("execute waits 5 seconds for the output of a finished target, and the time limit does not count then", bounded, async (t) => {
 	const dir = treeFolder(t);
-	const { pending, waits } = holdTimer(LIMIT_MS, () => execute(node, ["-e", targetWithHelper(dir, "")], { killTree: true, timeoutMs: LIMIT_MS }));
-	let settled = false;
-	pending.then(() => (settled = true));
-	assert.ok(await waitFor(() => !waits(), START_LIMIT_MS));
-	assert.equal(settled, false, "the time limit ends with the target, before the result");
+	const { pending, timer } = holdTimer(LIMIT_MS, () => execute(node, ["-e", targetWithHelper(dir, "")], { killTree: true, timeoutMs: LIMIT_MS }));
+	let cleared = 0;
+	const realClearTimeout = globalThis.clearTimeout;
+	globalThis.clearTimeout = (given) => {
+		if (given === timer) cleared ||= Date.now();
+		realClearTimeout(given);
+	};
+	t.after(() => (globalThis.clearTimeout = realClearTimeout));
 	const result = await pending;
+	assert.ok(cleared && Date.now() - cleared > 4000, "the time limit ends with the target, before the result");
 	assert.deepEqual([result.code, result.timedOut, result.helperMayRun], [7, false, true]);
 	assert.ok(result.durationMs >= 5000, `${result.durationMs} ms`);
 });
@@ -465,19 +469,20 @@ test("execute ends the wait at its bound when a helper writes for ever", bounded
 });
 
 // On a loaded machine this process can sleep longer than the wait. Then the timer is due, and the
-// output is in the pipe but not read. The test stops the event loop to make this state.
+// output is in the pipe but not read. The test stops the event loop to make this state. `execute`
+// needs no code for it, because Node reads the pipe before it runs the due timer.
 test("execute reads the output that is in the pipe before it ends the wait", bounded, async (t) => {
 	const dir = treeFolder(t);
 	const late = join(dir, "late");
 	const flow = `const timer = setInterval(() => { if (!gone()) return; clearInterval(timer); setTimeout(() => { console.log('late line'); fs.writeFileSync(${JSON.stringify(late)}, ''); }, 1000); }, 20)`;
 	const pending = execute(node, ["-e", targetWithHelper(dir, flow)], { killTree: true, timeoutMs: NEVER_MS, outputWaitMs: 3000 });
-	const target = async () => (await waitFor(() => existsSync(join(dir, "helper.pid")), START_LIMIT_MS)) && running();
-	const running = () => new Promise((resolve) => setTimeout(resolve, 700));
-	await target();
+	assert.ok(await waitFor(() => existsSync(join(dir, "helper.pid")), START_LIMIT_MS));
 	const cell = new Int32Array(new SharedArrayBuffer(4));
-	const end = Date.now() + 60_000;
-	while (!existsSync(late) && Date.now() < end) Atomics.wait(cell, 0, 0, 50);
-	Atomics.wait(cell, 0, 0, 3200);
+	setTimeout(() => {
+		const end = Date.now() + 60_000;
+		while (!existsSync(late) && Date.now() < end) Atomics.wait(cell, 0, 0, 50);
+		Atomics.wait(cell, 0, 0, 3200);
+	}, 700);
 	const result = await pending;
 	assert.match(result.stdout, /late line/);
 	assert.equal(result.code, 7);
