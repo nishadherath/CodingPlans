@@ -110,7 +110,7 @@
       "outward": [],
       "approval": null,
       "reason": null,
-      "state": "running",
+      "state": "done",
       "restarts": 0
     },
     {
@@ -148,7 +148,7 @@
       "outward": [],
       "approval": null,
       "reason": null,
-      "state": "running",
+      "state": "done",
       "restarts": 0
     },
     {
@@ -178,7 +178,7 @@
       "outward": [],
       "approval": null,
       "reason": null,
-      "state": "todo",
+      "state": "running",
       "restarts": 0
     }
   ],

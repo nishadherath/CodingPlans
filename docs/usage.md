@@ -26,7 +26,7 @@ node <skill folder>/scripts/hd.mjs <command> ...                  # the installe
 | `hd doctor [--to <id>]` | Installed, startable, signed in. | No |
 | `hd models --to <id>` | Model ids. Only Antigravity can list them. For the others the result says so. | No |
 | `hd help` | Print the help. | No |
-| `hd --version` | Print the version (`0.3.1`). | No |
+| `hd --version` | Print the version (`0.4.0`). | No |
 | `hd usage` | Totals of past runs, by target and model. See [the use record](#the-use-record). | No |
 
 Target ids: `claude`, `codex`, `antigravity`.
@@ -55,6 +55,10 @@ The exit code of `doctor` follows the worst target: 3 when a target is not avail
 | `--max-cost <usd>` | Cost cap for Claude Code only. See [the cost cap](#the-cost-cap). | no cap |
 
 A flag can be given one time only. `--flag=value` is accepted.
+
+## The time limit of the caller
+
+Set the time limit of your own shell tool above the `--timeout` of `hd` (the default is 600 seconds; the shell tool of Claude Code defaults to 120 seconds and has a maximum of 600), and use `--out <file>` so that a long run leaves its result on disk. If the caller stops `hd`, the target stops too, the work is lost and the plan quota is used.
 
 ## The cost cap
 

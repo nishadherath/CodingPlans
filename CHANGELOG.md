@@ -2,6 +2,18 @@
 
 Back to the [README](README.md).
 
+## 0.4.0 (2026-12-26)
+
+- Added `usage.cache_write_tokens` to the result envelope, to the use record and to `hd usage`. It is `null` when the target does not report it. For Claude Code, `hd` reads `modelUsage` when `usage` is all zero, so a run that stopped at the cost cap now shows its real counts. Codex reports it (0 in the proofs). Antigravity prints no such count. The schema string stays `harness-dispatch/1`, because the addition is backward compatible.
+- Added the field `probe` (`ok`, `slow` or `failed`) to `hd list` and `hd doctor`. The version probe now waits 60 seconds and tries once more after a timeout. A slow first start gives `probe: "slow"` and `startable: null`, not "not startable" (finding F3). `doctor` then exits with 1, not 3. For Codex, a slow copy is left out of the version comparison, and `doctor` names the count of slow copies.
+- Logs (finding F8): they go to a folder for each user (`harness-dispatch-<user>` in the temporary folder, mode 0700 on POSIX; Windows ignores the mode). At the end of each run, `hd` deletes its own log files older than 7 days in that folder and nothing else. `HARNESS_DISPATCH_LOG_DAYS` sets the days, and `0` turns the cleanup off.
+- Added `node scripts/install-skill.mjs --check`: it compares the installed `SKILL.md` and `scripts/hd.mjs` with the repository and prints `current`, `different`, `missing` or `not installed by the installer` for each folder (exit 0, 1 or 2). It writes nothing.
+- Added `test/version.test.mjs`: `package.json`, `src/dispatch/envelope.mjs` and the skill bundle must give the same version (finding F12).
+- `SKILL.md`: the caller must set the time limit of its shell tool above `--timeout` and use `--out`; stopping `hd` stops the target (finding F4). The depth guard is described as protection against an accident, not an intention (finding F6; `docs/safety.md`, the contract and `docs/usage.md` agree). `SKILL.md` has 118 lines.
+- Corrected stale statements in the contract and in the H3 record (finding F12). Open: the contract heading of section 7.1 names Claude Code 2.1.316 while a line cites 2.1.354.
+- `AGENTS.md`: the UI/UX sentence of section 1 is removed (audit finding A7, operator decision of 2026-12-26).
+- Records: plan [docs/dispatch/2026-12-26-p1-f2.plan.json](docs/dispatch/2026-12-26-p1-f2.plan.json) and handoff [docs/handoffs/2026-12-26-p1-f2.md](docs/handoffs/2026-12-26-p1-f2.md).
+
 ## 0.3.1 (2026-12-26)
 
 - `SKILL.md`, `docs/install.md` and `docs/troubleshooting.md`: the advice for Claude Code CLI is now an allow rule for the script path, not `Bash(node:*)`, which allowed each Node script. Tested with headless runs (see `docs/install.md`): a literal path rule works in `Bash` and in `PowerShell`; a wildcard in the middle matched in `Bash` only; a quoted backslash path did not match.
