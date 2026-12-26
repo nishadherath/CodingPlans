@@ -18,7 +18,7 @@ Start with the [README](../README.md). The specification is [design/harness-disp
 - **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. No part of that work is approved.
 - **Optimization plan:** [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) names the skills that lower the cost of the work, gives a model and effort policy, and proposes the stages O0 to O6. The operator approved its stages on 2026-12-26. Results: [analysis/2026-12-26-o-stage-results.md](analysis/2026-12-26-o-stage-results.md) (baseline, prompt audit, listing cost, model and effort table). The acceptance review is [dispatch/2026-12-26-acceptance.md](dispatch/2026-12-26-acceptance.md).
 - **Targets on 2026-12-06:** Claude Code 2.1.316 and Codex 0.167.0-alpha.4.1, the same versions as the proof. **Antigravity is 1.5.23, and the proof is for 1.5.13.** The read mapping of Antigravity is not proved for 1.5.23.
-- **Tests:** TESTLINE
+- **Tests:** 278 tests. Windows: 263 pass, 0 fail, 15 skipped. Linux (Kali in WSL2, Node 22.23.0): 264 pass, 0 fail, 14 skipped. Eight skips are the opt-in live tests of the legacy tool. The others need the other system. The bundles are current. Checked on 2026-12-26, on a machine at 100 percent CPU. `npm run test:quiet` prints about 300 bytes for a passing run.
 
 ## Install record
 
