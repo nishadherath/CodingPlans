@@ -16,11 +16,13 @@ test("SKILL.md has at most 120 lines (contract section 9)", () => {
 	assert.ok(skill.trimEnd().split(/\r?\n/).length <= 120);
 });
 
-// F4, F6: the caller must set its shell time limit above --timeout, and the depth guard is not a promise.
+// F4, F6: the caller must plan for the limit of its shell tool, and the depth guard is not a promise.
 test("SKILL.md tells the caller about the shell time limit, --out and the depth guard", () => {
-	assert.match(skill, /time limit of your own shell tool above/);
+	assert.match(skill, /Your shell tool stops a command at its own limit/);
+	assert.match(skill, /--timeout 540/);
 	assert.match(skill, /--out <file>/);
-	assert.match(skill, /the target stops too/);
+	// The acceptance review found that the target keeps running on POSIX, so the text must say both.
+	assert.match(skill, /stops too on Windows and can keep running on POSIX/);
 	assert.match(skill, /stops an accidental dispatch loop/);
 	assert.match(skill, /Do not change it\./);
 	assert.doesNotMatch(skill, /cannot dispatch again/);

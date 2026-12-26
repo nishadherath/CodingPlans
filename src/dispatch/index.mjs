@@ -26,6 +26,8 @@ export function defaultDeps() {
 		versionCache: PROCESS_VERSION_CACHE,
 		now: () => Date.now(),
 		tmpRoot: tmpdir(),
+		// The cleanup and the log writer both read it. Without it they used two folders.
+		userKey: defaultUserKey(),
 		randomId: () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
 		isDirectory: (path) => {
 			try {
@@ -253,7 +255,7 @@ export async function doctor(selection, overrides = {}) {
 		check.probe = probe.probe;
 		check.version = probe.version;
 		if (found.slowCopies > 0) {
-			check.notes.push(`${found.slowCopies} other copy of ${adapter.name} did not answer --version in time. It was left out of the version comparison.`);
+			check.notes.push(`${found.slowCopies} other ${found.slowCopies === 1 ? "copy" : "copies"} of ${adapter.name} did not answer --version in time. ${found.slowCopies === 1 ? "It was" : "They were"} left out of the version comparison.`);
 		}
 		if (probe.probe === "slow") {
 			check.notes.push(`${adapter.name} did not answer --version within ${PROBE_TIMEOUT_MS / 1000} seconds, in two tries. A first start can be slow. Run \`hd doctor\` again.`);

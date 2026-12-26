@@ -58,7 +58,9 @@ A flag can be given one time only. `--flag=value` is accepted.
 
 ## The time limit of the caller
 
-Set the time limit of your own shell tool above the `--timeout` of `hd` (the default is 600 seconds; the shell tool of Claude Code defaults to 120 seconds and has a maximum of 600), and use `--out <file>` so that a long run leaves its result on disk. If the caller stops `hd`, the target stops too, the work is lost and the plan quota is used.
+Your shell tool stops a command at its own limit. In Claude Code the default is 120 seconds and the maximum is 600. The default `--timeout` of `hd` is 600 seconds, so no shell limit is above it. Use one of these: raise the shell limit and use `--timeout 540` or less, or run `hd` in the background.
+Also use `--out <file>`, so that a long run leaves its result on disk. Note that `hd` writes that file at the end of the run.
+If the caller stops `hd` on Windows, the target stops too. On POSIX the target can keep running (defect D6 in `docs/safety.md`). In both cases the work is lost and the plan quota is used.
 
 ## The cost cap
 
@@ -136,6 +138,7 @@ Each count is `null` when the target does not report it.
 
 The use record and `hd usage` use the same field names. A line that an earlier version wrote has no `cache_write_tokens`. It adds nothing to that total.
 Use `cost_usd` to compare the price of runs. It is set only for Claude Code.
+A resumed Claude run (`--resume`) reports the cost and the `modelUsage` counts of the whole session. So its `cost_usd` includes the earlier runs of that session, and `hd usage` counts those earlier runs again. A resumed run that stops at the cost cap takes its counts from `modelUsage`, so they are session totals as well.
 
 ## Exit codes and error codes
 

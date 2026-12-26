@@ -251,13 +251,16 @@ export async function diagnose(adapter, env = process.env, { exec, versionCache 
 	const probes = await Promise.all(candidates.map((candidate) => readVersion(candidate, exec, adapter.versionArgs, versionCache)));
 	// A slow copy has no version, so it cannot be compared. It is not dropped
 	// without a word: `slowCopies` counts it, and `doctor` says so.
-	const slowCopies = probes.filter((probe) => probe.probe === "slow").length;
 	let best = -1;
 	for (let i = 0; i < candidates.length; i++) {
 		if (!probes[i].startable) continue;
 		if (best < 0 || compareVersions(probes[i].version, probes[best].version) > 0) best = i;
 	}
-	if (best < 0) return { state: "ok", ...candidates[0], slowCopies };
+	// No copy gave a version. A slow copy is unknown, a failed copy is broken: take the first slow one.
+	const chosen = best >= 0 ? best : Math.max(0, probes.findIndex((probe) => probe.probe === "slow"));
+	// Count the slow copies that were not chosen: the chosen one is not "left out".
+	const slowCopies = probes.filter((probe, i) => probe.probe === "slow" && i !== chosen).length;
+	if (best < 0) return { state: "ok", ...candidates[chosen], slowCopies };
 	return { state: "ok", ...candidates[best], version: probes[best].version, slowCopies };
 }
 
@@ -287,6 +290,9 @@ export async function readVersion(found, exec, versionArgs = ["--version"], cach
  */
 export const PROBE_TIMEOUT_MS = 60_000;
 
+/** The second try. 60 + 45 = 105 seconds, under the 120 seconds of a usual shell tool of a caller. */
+export const PROBE_RETRY_TIMEOUT_MS = 45_000;
+
 /**
  * One probe, with one more try after a timeout. The first run often warms the
  * program, so the second run is fast. A probe that is slow on both tries is not
@@ -296,9 +302,9 @@ export const PROBE_TIMEOUT_MS = 60_000;
  */
 async function probeVersion(found, exec, versionArgs) {
 	const args = [...found.prefixArgs, ...versionArgs];
-	const run = () => exec(found.command, args, { timeoutMs: PROBE_TIMEOUT_MS, killTree: true });
-	let result = await run();
-	if (result.timedOut && !result.spawnError) result = await run();
+	const run = (timeoutMs) => exec(found.command, args, { timeoutMs, killTree: true });
+	let result = await run(PROBE_TIMEOUT_MS);
+	if (result.timedOut && !result.spawnError) result = await run(PROBE_RETRY_TIMEOUT_MS);
 	if (result.spawnError) return { startable: false, version: null, probe: "failed" };
 	if (result.timedOut) return { startable: null, version: null, probe: "slow" };
 	const match = /(\d+\.\d+\.\d+(?:[-+][\w.]+)?)/.exec(`${result.stdout}\n${result.stderr}`);

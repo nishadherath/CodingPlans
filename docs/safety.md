@@ -49,7 +49,7 @@ Live runs created a file on each target in write mode.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after your approval. The target then has the access that `--access` gives. The Codex sandbox does not limit it.
 - Codex read runs fail closed. `hd` lists the MCP servers first, with no model call. If the list fails, the run does not start.
-- Only Windows 11 was tested. On POSIX two defects are open. The first: when the caller stops `hd`, the target can keep running (D6). The second (D7, closed for new runs by the per-user log folder): the log folder was shared between users. The details are in `docs/handoffs/2026-11-20-h2-result.md`.
+- Only Windows 11 was tested. On POSIX two defects are open. The first: when the caller stops `hd`, the target can keep running (D6). The second (D7: corrected in the code by the per-user log folder, and not tested on POSIX): the log folder was shared between users. The details are in `docs/handoffs/2026-11-20-h2-result.md`.
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service for the models that were tried. `hd` selects the newest `codex` program that it finds, including the one inside Codex Desktop.
 - The log file holds the raw output of the target and can hold private code. It is in a folder for your user in the temporary folder. `hd` deletes logs that are older than 7 days (see below). On Windows the mode of the folder has no effect: only the access rules of your temporary folder protect it.
 

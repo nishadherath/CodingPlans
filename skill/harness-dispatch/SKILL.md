@@ -112,7 +112,7 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
   If the session cannot request approval, report the restriction and show the exact command for the operator to run.
 - Check the result yourself. A dispatched answer is a report, not a proof. Run the test that the brief names.
 - After a failure, do not send the same task more than one more time. Read `error` and `log_file` first.
-- A dispatch can take minutes. Set `--timeout` for the task, and set the time limit of your own shell tool above it
-  (the default is 600 seconds; the shell tool of Claude Code defaults to 120 and allows at most 600). Add `--out <file>`
-  so a long run leaves its result on disk. If you stop `hd`, the target stops too: the work is lost and the quota is used.
+- A dispatch can take minutes. Your shell tool stops a command at its own limit (Claude Code: 120 seconds, at most 600).
+  Raise that limit, use `--timeout 540` or less, or run `hd` in the background, and add `--out <file>`. If you stop `hd`,
+  the target stops too on Windows and can keep running on POSIX. The work is lost and the quota is used.
 - Tell the operator which target and model did the work, and the usage.

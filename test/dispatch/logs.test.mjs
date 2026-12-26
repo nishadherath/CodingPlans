@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import test from "node:test";
 
 import { dispatch } from "../../src/dispatch/index.mjs";
-import { LOG_DAYS_DEFAULT, cleanupLogs, ensureLogFolder, logDays, logFolderName, logNamePattern } from "../../src/dispatch/logs.mjs";
+import { LOG_DAYS_DEFAULT, cleanupLogs, defaultUserKey, ensureLogFolder, logDays, logFolderName, logNamePattern } from "../../src/dispatch/logs.mjs";
 import { fixture, makeRequest, makeResult } from "./helpers.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -276,6 +276,25 @@ test("a cleanup that cannot delete does not fail the run", async () => {
 		const envelope = await dispatch(makeRequest({ cwd: box.dir }), { env: box.env, exec: okExec, tmpRoot: box.tmpRoot, userKey: "tester", now: () => NOW });
 		assert.equal(envelope.ok, true);
 		assert.equal(envelope.error, null);
+	} finally {
+		box.cleanup();
+	}
+});
+
+test("the default user key: the cleanup looks in the folder that the log goes to", async () => {
+	// Acceptance finding F1: defaultDeps() had no userKey, so the cleanup used another folder than the writer.
+	const box = sandbox();
+	try {
+		const folder = join(box.tmpRoot, logFolderName(defaultUserKey()));
+		mkdirSync(folder, { recursive: true });
+		const oldLog = file(join(folder, "claude-old-aaaaaa.log"), 30);
+		const youngLog = file(join(folder, "claude-new-bbbbbb.log"), 1);
+
+		const envelope = await dispatch(makeRequest({ cwd: box.dir }), { env: box.env, exec: okExec, tmpRoot: box.tmpRoot, now: () => NOW });
+
+		assert.equal(dirname(envelope.log_file), folder, "the log goes to the folder of the real user key");
+		assert.equal(existsSync(oldLog), false, "the old log is deleted from that same folder");
+		assert.equal(existsSync(youngLog), true);
 	} finally {
 		box.cleanup();
 	}

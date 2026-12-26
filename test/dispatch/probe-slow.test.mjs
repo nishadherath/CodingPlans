@@ -11,7 +11,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { doctor, listTargets } from "../../src/dispatch/index.mjs";
-import { PROBE_TIMEOUT_MS, diagnose, readVersion } from "../../src/dispatch/resolve.mjs";
+import { PROBE_RETRY_TIMEOUT_MS, PROBE_TIMEOUT_MS, diagnose, readVersion } from "../../src/dispatch/resolve.mjs";
 import codex from "../../src/dispatch/harnesses/codex.mjs";
 import { makeResult } from "./helpers.mjs";
 
@@ -30,8 +30,12 @@ function sequence(...answers) {
 	return exec;
 }
 
-test("the probe limit is 60 seconds", async () => {
+test("the probe limit is 60 seconds, and the second try is 45 seconds", async () => {
 	assert.equal(PROBE_TIMEOUT_MS, 60_000);
+	assert.equal(PROBE_RETRY_TIMEOUT_MS, 45_000);
+	const late = sequence(timedOut(), makeResult({ stdout: "1.2.3\n" }));
+	await readVersion(found, late, ["--version"], new Map());
+	assert.deepEqual(late.calls.map((call) => call.options.timeoutMs), [60_000, 45_000]);
 	const exec = sequence(makeResult({ stdout: "1.2.3\n" }));
 	await readVersion(found, exec, ["--version"], new Map());
 	assert.equal(exec.calls[0].options.timeoutMs, 60_000);
@@ -130,7 +134,13 @@ test("diagnose: a slow Codex copy is not compared, and the count shows it", asyn
 		// Every copy slow: the first candidate stays the choice, and the count says why.
 		const allSlow = await diagnose(adapter, {}, { exec: sequence(timedOut()), versionCache: new Map() });
 		assert.equal(allSlow.command, slow);
-		assert.equal(allSlow.slowCopies, 2);
+		assert.equal(allSlow.slowCopies, 1, "the chosen copy is not left out");
+
+		// One copy failed (exit 1) and one is slow: the slow copy is unknown, so it wins over the broken one.
+		const brokenAndSlow = { ...codex, candidates: () => [{ command: fast, prefixArgs: [], via: "path" }, { command: slow, prefixArgs: [], via: "path" }] };
+		const mixed = await diagnose(brokenAndSlow, {}, { exec: sequence((command) => (command === slow ? timedOut() : makeResult({ code: 1, stderr: "broken" }))), versionCache: new Map() });
+		assert.equal(mixed.command, slow);
+		assert.equal(mixed.slowCopies, 0);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

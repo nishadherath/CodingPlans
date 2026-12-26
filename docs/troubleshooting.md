@@ -56,6 +56,6 @@ A shell that started before you installed Antigravity may not have `agy` on `PAT
 
 ## The log file
 
-`log_file` in the envelope is the path of the raw output. The file is in the temporary folder of the operating system, in `harness-dispatch/`, and is named `<target>-<random>.log`.
-The first line holds the raw exit code of the target, the signal, and whether the run timed out. The file can hold private code. `hd` does not delete it.
+`log_file` in the envelope is the path of the raw output. The file is in the temporary folder of the operating system, in `harness-dispatch-<user>/`, and is named `<target>-<time>-<random>.log`.
+The first line holds the raw exit code of the target, the signal, and whether the run timed out. The file can hold private code. At each run, `hd` deletes the files of that folder with the name of an `hd` log that are older than 7 days (`HARNESS_DISPATCH_LOG_DAYS` changes the days; `0` turns the cleanup off). The old folder `harness-dispatch/` of earlier versions is not cleaned: delete it by hand.
 `log_file` is `null` when the log could not be written, or when `hd` stopped before it started the target.
