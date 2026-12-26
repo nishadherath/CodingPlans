@@ -67,7 +67,7 @@ const LIMIT_MS = 987_654;
 
 /**
  * Program text: a child that starts a grandchild. Each writes its process id,
- * and each ends by itself after one minute, so nothing stays for ever.
+ * and each ends by itself after three minutes, so nothing stays for ever.
  *
  * On Windows, Node puts a Node parent and its normal children in one
  * kill-on-close job, so a normal grandchild dies with its parent and proves
@@ -76,7 +76,7 @@ const LIMIT_MS = 987_654;
  * process group of the child, and a signal to the group reaches it.
  */
 function treeProgram(dir) {
-	const live = (name) => `require('fs').writeFileSync(${JSON.stringify(join(dir, `${name}.pid`))}, String(process.pid)); setTimeout(() => {}, 60000);`;
+	const live = (name) => `require('fs').writeFileSync(${JSON.stringify(join(dir, `${name}.pid`))}, String(process.pid)); setTimeout(() => {}, 180000);`;
 	return `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(live("grandchild"))}], { stdio: 'ignore', detached: ${process.platform === "win32"} }); ${live("child")}`;
 }
 
@@ -99,13 +99,18 @@ function treeFolder(t) {
 	return dir;
 }
 
-/** Wait until the processes are gone. A killed process can need a moment to leave the process table. */
+/**
+ * Wait until the processes are gone. This is usually immediate. The limit only
+ * bounds a failure, and it is shorter than the life of the test programs. It is
+ * long because `execute` gives up its wait for a very slow taskkill, which then
+ * ends the tree alone.
+ */
 async function assertGone(pids) {
-	for (let i = 0; i < 50 && pids.some(alive); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+	await waitFor(() => !pids.some(alive));
 	assert.deepEqual(pids.filter(alive), [], "a process is still running: the tree was not killed");
 }
 
-test("execute: a timeout stops the whole process tree", { timeout: 120_000 }, async (t) => {
+test("execute: a timeout stops the whole process tree", { timeout: 170_000 }, async (t) => {
 	const dir = treeFolder(t);
 	const realSetTimeout = globalThis.setTimeout;
 	let fireLimit;
@@ -128,7 +133,7 @@ test("execute: a timeout stops the whole process tree", { timeout: 120_000 }, as
 // `hd` ends as soon as it has the result. On Windows a taskkill that still works
 // then ends with it (the job of Node), and the grandchild runs on. With a grace
 // of 1 ms the pipes give no extra time, so `execute` itself must wait.
-test("execute: the tree is stopped when the caller ends at once after a timeout", { timeout: 120_000 }, async (t) => {
+test("execute: the tree is stopped when the caller ends at once after a timeout", { timeout: 170_000 }, async (t) => {
 	const dir = treeFolder(t);
 	const caller = `
 		import { readFileSync } from "node:fs";

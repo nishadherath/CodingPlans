@@ -21,7 +21,11 @@ import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import { join } from "node:path";
 
-/** The longest wait for taskkill. Under full CPU load it took up to 15 seconds. */
+/**
+ * The longest wait for taskkill. It takes 1 second on an idle machine and was
+ * seen to take more than 30 at full CPU load. A longer wait could pass the
+ * margin between `--timeout` and the time limit of the caller (docs/usage.md).
+ */
 const KILL_LIMIT_MS = 30_000;
 
 /** The signals that a caller, a terminal or a service manager sends to end a program. */
@@ -62,9 +66,12 @@ export function taskkillPath(env = process.env) {
  * with `detached: true` (its own process group). Then one signal to the
  * negative pid reaches the whole group.
  *
- * The caller must wait for the result before the process ends. On Windows,
- * Node puts taskkill in a job that ends with the process. If `hd` ends first,
- * taskkill ends too, and a tree that it did not reach yet runs on.
+ * The caller must wait for the result before the process ends. On Windows the
+ * direct child is in a job that ends with this process. taskkill finds the tree
+ * from the direct child. If that is gone too early, the rest of the tree runs on.
+ *
+ * Known limit on Windows: taskkill makes its process list first and kills some
+ * seconds later. It does not see a process that the tree starts in between.
  *
  * @param {import("node:child_process").ChildProcess} child
  * @param {object}  [options]
@@ -95,13 +102,16 @@ export function killTree(child, { group = false, platform = process.platform, en
 				const killer = spawn(taskkillPath(env), ["/PID", String(pid), "/T", "/F"], {
 					stdio: "ignore",
 					windowsHide: true,
+					// Not in the job of this process: a stop of `hd` must not stop taskkill.
+					detached: true,
 				});
 				killer.on("error", () => done(false));
 				killer.on("close", (code) => done(code === 0));
-				// Rule 2 applies to taskkill also.
+				// Rule 2 applies to taskkill also. At the limit, let it work on alone. Do
+				// not stop the direct child here: taskkill can still need it.
 				limit = setTimeout(() => {
-					killer.kill();
-					done(false);
+					killer.unref();
+					resolve();
 				}, KILL_LIMIT_MS);
 			} catch {
 				done(false);
