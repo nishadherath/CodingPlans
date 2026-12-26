@@ -62,7 +62,7 @@ To find out whether an installed copy is older than the repository, run the chec
 node scripts/install-skill.mjs --check
 ```
 
-The check compares `SKILL.md` and `scripts/hd.mjs` byte for byte. It prints one line for each folder: `current`, `different`, `missing` or `not installed by the installer` (the folder has no marker). The exit code is 0 when no installed copy is different, 1 when one is different, and 2 for a usage error. `--check` accepts `--target` and `--home`. To update a `different` copy, run the installer with `--apply`.
+The check compares every file of each installed copy with the repository, byte for byte. It ignores only the marker file. An extra, a missing or a changed file, or a link inside the copy, gives `different`. It prints one line for each folder: `current`, `different`, `missing` or `not installed by the installer` (the folder has no marker). The exit code is 0 when no installed copy is different, 1 when one is different, and 2 for a usage error. `--check` accepts `--target` and `--home`. To update a `different` copy, run the installer with `--apply`.
 
 ## The folder of each harness
 

@@ -5,9 +5,9 @@
 // target starts, and no test waits.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 
 import { doctor, listTargets } from "../../src/dispatch/index.mjs";
@@ -143,5 +143,89 @@ test("diagnose: a slow Codex copy is not compared, and the count shows it", asyn
 		assert.equal(mixed.slowCopies, 0);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+// ------------------------------------------------- the targets are probed in parallel
+
+/** A folder with a stand-in for each target, and an environment that finds only them. */
+async function withAllTargets(run) {
+	const dir = mkdtempSync(join(tmpdir(), "hd-probe-all-"));
+	try {
+		for (const name of ["claude", "codex", "agy"]) writeFileSync(join(dir, process.platform === "win32" ? `${name}.exe` : name), "stand-in", { mode: 0o755 });
+		return await run({ PATH: dir, HOME: dir, USERPROFILE: dir });
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+const targetOf = (command) => command.split(/[\\/]/).pop().replace(/\.exe$/, "");
+
+/**
+ * An exec double that waits some turns of the event loop, and records each
+ * start and end. It uses no clock, so the result does not depend on the load.
+ */
+function waiting(turns = () => 3) {
+	const events = [];
+	const exec = async (command, args) => {
+		const name = targetOf(command);
+		if (args[0] !== "--version") return makeResult({ code: 9 });
+		events.push(`start ${name}`);
+		for (let i = 0; i < turns(name); i++) await new Promise((done) => setImmediate(done));
+		events.push(`end ${name}`);
+		return makeResult({ stdout: "1.0.0\n" });
+	};
+	exec.events = events;
+	return exec;
+}
+
+for (const [label, call] of [
+	["list", (env, exec) => listTargets({ env, exec, versionCache: new Map() })],
+	["doctor", (env, exec) => doctor(null, { env, exec, versionCache: new Map() })],
+]) {
+	test(`${label}: every target starts its probe before the first one ends`, async () => {
+		await withAllTargets(async (env) => {
+			const exec = waiting();
+			await call(env, exec);
+			const firstEnd = exec.events.findIndex((event) => event.startsWith("end "));
+			assert.deepEqual(exec.events.slice(0, firstEnd).sort(), ["start agy", "start claude", "start codex"]);
+		});
+	});
+
+	test(`${label}: the order of the targets stays when the first one is the slowest`, async () => {
+		await withAllTargets(async (env) => {
+			const exec = waiting((name) => (name === "claude" ? 9 : name === "codex" ? 5 : 1));
+			const report = await call(env, exec);
+			assert.equal(exec.events.at(-1), "end claude", "the first target answered last");
+			assert.deepEqual(report.targets.map((target) => target.id), ["claude", "codex", "antigravity"]);
+		});
+	});
+}
+
+// ------------------------------------------------- the note about slow copies
+
+test("doctor: the note counts the slow copies that were left out, singular and plural", async () => {
+	const root = mkdtempSync(join(tmpdir(), "hd-slow-note-"));
+	try {
+		const folders = ["a", "b", "c"].map((name) => join(root, name));
+		for (const folder of folders) {
+			mkdirSync(folder);
+			writeFileSync(join(folder, process.platform === "win32" ? "codex.exe" : "codex"), "stand-in", { mode: 0o755 });
+		}
+		// The copy in the first folder answers. Every other copy is too slow.
+		const exec = async (command, args) => {
+			if (args[0] !== "--version") return makeResult();
+			return command.startsWith(folders[0]) ? makeResult({ stdout: "0.100.0\n" }) : timedOut();
+		};
+		const notes = async (count) => {
+			const env = { PATH: folders.slice(0, count).join(delimiter), HOME: root, USERPROFILE: root };
+			const report = await doctor("codex", { env, exec, versionCache: new Map() });
+			return report.targets[0].notes.join(" ");
+		};
+		assert.match(await notes(2), /1 other copy of .* did not answer --version in time\. It was left out/);
+		assert.match(await notes(3), /2 other copies of .* did not answer --version in time\. They were left out/);
+		assert.doesNotMatch(await notes(1), /left out/);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
 	}
 });
