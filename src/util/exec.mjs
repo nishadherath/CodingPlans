@@ -18,7 +18,6 @@
 //     The same rule applies when a signal stops the caller: `withStopSignals`.
 
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { constants } from "node:os";
 import { join } from "node:path";
 
@@ -238,21 +237,6 @@ export function execute(command, args = [], options = {}) {
 }
 
 /**
- * The signals that this process ignores since its start. `nohup` ignores
- * SIGHUP, and a shell script ignores SIGINT for a background job. A handler
- * would cancel that choice of the user. Node has no function for it. Linux
- * shows the mask in /proc. On another system the result is empty.
- */
-function ignoredSignals() {
-	try {
-		const mask = BigInt(`0x${/^SigIgn:\s*([0-9a-f]+)$/m.exec(readFileSync("/proc/self/status", "utf8"))[1]}`);
-		return STOP_SIGNALS.filter((name) => (mask >> BigInt(constants.signals[name] - 1)) & 1n);
-	} catch {
-		return [];
-	}
-}
-
-/**
  * Run `task`. On SIGTERM, SIGINT or SIGHUP, stop the tree of each running
  * child, then end this process with that signal.
  *
@@ -277,7 +261,8 @@ function ignoredSignals() {
  * stopped, and the end has a time limit. (`timeout` sends its signal twice.)
  *
  * SIGKILL cannot be handled. Windows needs no handler here: it has no such
- * signals between processes, and a job object stops the direct child.
+ * signals between processes, and a job object stops the direct child. `nohup`
+ * does not protect `hd`: Node sets each ignored signal back at its start.
  *
  * @template T
  * @param {() => Promise<T>} task
@@ -285,12 +270,10 @@ function ignoredSignals() {
  */
 export async function withStopSignals(task) {
 	if (process.platform === "win32") return task();
-	const ignored = ignoredSignals();
-	const signals = STOP_SIGNALS.filter((name) => !ignored.includes(name));
 	let received = null;
 
 	const removeHandlers = () => {
-		for (const name of signals) process.off(name, onSignal);
+		for (const name of STOP_SIGNALS) process.off(name, onSignal);
 	};
 	const end = () => {
 		removeHandlers();
@@ -307,7 +290,7 @@ export async function withStopSignals(task) {
 		setTimeout(end, STOP_LIMIT_MS);
 	}
 
-	for (const name of signals) process.on(name, onSignal);
+	for (const name of STOP_SIGNALS) process.on(name, onSignal);
 	try {
 		return await task();
 	} finally {

@@ -162,19 +162,6 @@ test("a signal ends hd at once when no child runs", posixOnly, async (t) => {
 	assert.equal((await run.ended).signal, "SIGTERM");
 });
 
-test("a signal that is ignored from the start stays ignored (nohup)", { ...posixOnly, skip: process.platform === "linux" ? false : "only Linux shows the ignored signals" }, async (t) => {
-	const dir = sandbox(t);
-	const run = startRun(t, dir, { command: "/bin/sh", prefix: ["-c", 'trap "" HUP; exec "$0" "$@"', node] });
-	const pids = await until(() => readPids(dir, ["target", "target-helper"]), "the target and its helper start");
-	run.child.kill("SIGHUP");
-	await sleep(500);
-	assert.equal(run.child.exitCode ?? run.child.signalCode, null, "hd still runs");
-	assert.deepEqual(pids.map(alive), [true, true]);
-	run.child.kill("SIGTERM");
-	assert.equal((await run.ended).signal, "SIGTERM");
-	await until(() => !pids.some(alive), "the target and its helper are gone", 5000);
-});
-
 test("a shell sees the exit code 128 + the signal number", posixOnly, async (t) => {
 	const dir = sandbox(t);
 	const run = startRun(t, dir, { command: "/bin/sh", prefix: ["-c", `"$0" "$@" & echo $! > '${join(dir, "hd.pid")}'; wait $!; echo "code $?"`, node] });
