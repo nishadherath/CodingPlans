@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { execute, run } from "../../src/util/exec.mjs";
+import { execute, killTree, run } from "../../src/util/exec.mjs";
 
 const node = process.execPath;
 
@@ -150,6 +150,20 @@ test("execute: the tree is stopped when the caller ends at once after a timeout"
 	const result = await execute(node, ["--input-type=module", "-e", caller], { timeoutMs: 90_000 });
 	assert.equal(result.stdout, "true", result.stderr);
 	await assertGone([readPid(dir, "child"), readPid(dir, "grandchild")]);
+});
+
+// Windows gives the id of an ended process to a new program. A stop by that id would hit the wrong one.
+test("killTree on Windows does not use the id of a child that has ended", async () => {
+	// No taskkill in this folder, so an attempt fails and falls back to child.kill: that shows the attempt.
+	const env = { SystemRoot: join(tmpdir(), "hd-no-such-windows") };
+	const attempted = async (state) => {
+		let attempt = false;
+		await killTree({ pid: 999_999, kill: () => (attempt = true), ...state }, { platform: "win32", env });
+		return attempt;
+	};
+	assert.equal(await attempted({ exitCode: null, signalCode: null }), true, "a child that runs is stopped");
+	assert.equal(await attempted({ exitCode: 0, signalCode: null }), false);
+	assert.equal(await attempted({ exitCode: null, signalCode: "SIGKILL" }), false);
 });
 
 test("run keeps its legacy behaviour: rejects on non-zero, timeout and spawn failure", async () => {

@@ -567,6 +567,10 @@ function killTree(child, { group = false, platform = process.platform, env = pro
 		}
 	};
 	if (platform === "win32") {
+		// The child has ended, but a helper can still hold its output pipe. Node has
+		// closed its handle, so Windows can give the id to another program. taskkill
+		// would then stop that program. The helper runs on: nothing leads to it safely.
+		if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
 		return new Promise((resolve) => {
 			let limit;
 			const done = (stopped) => {
@@ -1469,7 +1473,11 @@ async function readVersion(found, exec, versionArgs = ["--version"], cache) {
  */
 const PROBE_TIMEOUT_MS = 60_000;
 
-/** The second try. 60 + 45 = 105 seconds, under the 120 seconds of a usual shell tool of a caller. */
+/**
+ * The second try. 60 + 45 = 105 seconds, under the 120 seconds of a usual shell
+ * tool of a caller. On a loaded machine the stop of each try adds up to 33
+ * seconds, so the documents tell the caller to allow 240 seconds for `doctor`.
+ */
 const PROBE_RETRY_TIMEOUT_MS = 45_000;
 
 /**
@@ -2550,7 +2558,7 @@ async function runTask(request, deps, run) {
 			return fail("not-startable", `${adapter.name} could not be started (${result.spawnError.code ?? "spawn error"}).`, after);
 		}
 		if (result.timedOut) {
-			return fail("timeout", `${adapter.name} did not finish within ${request.timeoutSec} seconds. The process tree was stopped.`, after);
+			return fail("timeout", `${adapter.name} did not finish within ${request.timeoutSec} seconds. hd stopped it. See docs/safety.md for a helper process that can stay.`, after);
 		}
 
 		let parsed;

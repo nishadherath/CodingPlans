@@ -120,6 +120,10 @@ function killTree(child, { group = false, platform = process.platform, env = pro
 		}
 	};
 	if (platform === "win32") {
+		// The child has ended, but a helper can still hold its output pipe. Node has
+		// closed its handle, so Windows can give the id to another program. taskkill
+		// would then stop that program. The helper runs on: nothing leads to it safely.
+		if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
 		return new Promise((resolve) => {
 			let limit;
 			const done = (stopped) => {

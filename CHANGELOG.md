@@ -6,15 +6,18 @@ Back to the [README](README.md).
 
 - `hd list` and `hd doctor` probe the targets in parallel. The output keeps the target order. One slow target no longer adds its time to the others (acceptance finding F2 of 0.4.0).
 - Fixed (Windows): after a timeout, `hd` waits for `taskkill` (at most 30 seconds) before it gives the result. Before, `hd` could end first, and then a helper process of the target kept running. Measured at full CPU load: 14 of 18 runs left a process before the correction, 0 of 12 after it.
+- Fixed (Windows): when the target ended before the time limit and a helper kept its output open, `hd` called `taskkill` with the old process id. Windows can give that id to another program. Now `hd` does not call it (acceptance finding F2; the fault is older than 0.4.0).
 - Fixed (POSIX, defect D6): SIGTERM, SIGINT and SIGHUP to `hd` stop the target and its helpers. `hd` writes the log and the use record, deletes the temporary files, and ends with the same signal.
 - Fixed: the race of the test `execute: a timeout stops the whole process tree`. The test now waits until the grandchild runs, and it leaves no process. Old test under load: 13 of 24 runs failed. New tests under the same load: 0 of 54 file runs failed. The advice to use `--test-concurrency=1` is not necessary any more.
 - POSIX: the test suite ran on Linux for the first time (Kali in WSL2, Node 22.23.0). D7 is proved there with a folder of a real second user. macOS is not tested.
 - Documented: the limits of the tree stop (`docs/safety.md`, "When `hd` stops before the target"). A process that the target starts while `taskkill` works can keep running. When `hd` is killed on Windows, a helper of a native target can keep running. The earlier text said that everything stops.
 - Logs (finding F7): the cleanup also looks in the folders `harness-dispatch-<user>-XXXXXX` that `hd` makes when the usual name is taken, and it removes the empty old ones. On POSIX it touches only folders of this user. When `hd` cannot make a safe log folder, the result is `target-error` and the target does not start.
 - A hyphen in the user name becomes `_` in the name of the log folder. If your user name has a hyphen, delete the old folder `harness-dispatch-<name>` by hand.
-- `install-skill.mjs --check` compares all files (finding F8). An extra file, a missing file or a link gives `different`.
+- `install-skill.mjs --check` compares all files (finding F8). An extra file, a missing file or a link gives `different`. The installer copies only the two files of the skill, so a file that Git ignores does not go to a harness.
 - Added the missing tests of finding F9: the note about slow copies, a delete that fails, and the owner check. A link test that the system refuses is now a skip with its reason.
 - Cost cap: a live run on 2026-12-26 (Claude Code, Haiku 5.5, write access, cap 0.012 USD) stopped after it wrote 4 of 8 files. The files stayed, and the cost was 0.01229 USD. Claude Code prints no answer text at the cap, so `text` is empty. That is a limit of Claude Code, not of `hd`.
+- Acceptance by `claude-fable-5-2` at `xhigh` ([report](docs/dispatch/2026-12-26-acceptance-open-items.md)): "accept with changes". All seven open items are closed. F1, F2, F4, F5 and F6 are corrected before the tag. F7 is corrected in part: no test covers the 30 second limit of `taskkill`. F3 is the intended behaviour. F8 stays open.
+- Records: plan [docs/dispatch/2026-12-26-open-items.plan.json](docs/dispatch/2026-12-26-open-items.plan.json) and handoff [docs/handoffs/2026-12-26-open-items.md](docs/handoffs/2026-12-26-open-items.md).
 
 ## 0.4.0 (2026-12-26)
 

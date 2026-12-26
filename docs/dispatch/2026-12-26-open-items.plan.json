@@ -151,7 +151,7 @@
       "outward": [],
       "approval": null,
       "reason": null,
-      "state": "running",
+      "state": "done",
       "restarts": 0,
       "id": "S3",
       "title": "Acceptance of the joined work",

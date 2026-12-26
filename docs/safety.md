@@ -59,6 +59,7 @@ Live runs created a file on each target in write mode.
 **A timeout.** `hd` stops the target and its helper processes, and then it gives the result.
 
 - On Windows, `hd` uses `taskkill` and waits for it, for at most 30 seconds. It needs about 1 second on an idle machine and much longer at full CPU load. If it needs more than 30 seconds, a helper can keep running.
+- If the target ended earlier and a helper still holds its output, `hd` waits for the full `--timeout` and reports `timeout`. On Windows it then does not stop that helper, because the process id of the target can belong to another program by then.
 - `taskkill` makes its process list first and kills some seconds later. A helper that starts in between can keep running. A test on 2026-12-26 proved it with a target that started a process every 15 ms.
 - On POSIX, `hd` sends SIGKILL to the process group of the target.
 

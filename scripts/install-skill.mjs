@@ -136,6 +136,13 @@ export function plan({ home, targets, uninstall }) {
 }
 
 /**
+ * The files of the skill. A fixed list, because the source folder can hold a file
+ * that Git ignores (`.DS_Store`, a log). Such a file must not go to a harness,
+ * and must not make --check say "different".
+ */
+export const SHIPPED_FILES = ["SKILL.md", join("scripts", "hd.mjs")];
+
+/**
  * The relative paths of all files below `root`, sorted, without the marker.
  * Null when the tree holds a link or another special entry: --check does not
  * follow a link, because the files behind it are not the installed copy.
@@ -154,13 +161,12 @@ function fileList(root, folder = "") {
 	return files.sort();
 }
 
-/** True when both folders hold the same files with the same bytes. */
+/** True when `dest` holds the shipped files with the same bytes, and no other file. */
 function sameFiles(source, dest) {
 	try {
-		const wanted = fileList(source);
 		const found = fileList(dest);
-		if (!wanted || !found || wanted.join("\0") !== found.join("\0")) return false;
-		return wanted.every((file) => readFileSync(join(source, file)).equals(readFileSync(join(dest, file))));
+		if (!found || SHIPPED_FILES.join("\0") !== found.join("\0")) return false;
+		return SHIPPED_FILES.every((file) => readFileSync(join(source, file)).equals(readFileSync(join(dest, file))));
 	} catch {
 		return false; // A folder or a file that cannot be read counts as different.
 	}
@@ -195,7 +201,7 @@ export function apply(steps, source) {
 			else if (step.action === "copy" || step.action === "replace") {
 				if (step.action === "replace") rmSync(step.dest, { recursive: true, force: true });
 				mkdirSync(dirname(step.dest), { recursive: true });
-				cpSync(source, step.dest, { recursive: true });
+				for (const file of SHIPPED_FILES) cpSync(join(source, file), join(step.dest, file));
 				writeFileSync(
 					join(step.dest, MARKER),
 					`${JSON.stringify({ tool: "harness-dispatch-installer", skill: SKILL_NAME, installed_at: new Date().toISOString() }, null, 2)}\n`,

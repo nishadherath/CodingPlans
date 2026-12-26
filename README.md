@@ -119,7 +119,7 @@ The installer has four skill folders. They serve seven harnesses ([docs/install.
 - Codex read runs keep the built-in web tool.
 - Antigravity read runs: MCP and browser tools were not tested.
 - Claude Code in write mode refuses each shell command that needs approval.
-- Only Windows 11 was tested. Two POSIX defects are open.
+- Live runs were made on Windows 11 only. The test suite passes on Linux too, with fake targets. macOS is not tested.
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service.
 
 The details are in [docs/safety.md](docs/safety.md).

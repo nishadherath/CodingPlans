@@ -25,6 +25,7 @@ const STOP_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"];
 
 const node = process.execPath;
 const bin = join(repoRoot, "bin", "harness-dispatch.mjs");
+const bundle = join(repoRoot, "skill", "harness-dispatch", "scripts", "hd.mjs");
 const execUrl = pathToFileURL(join(repoRoot, "src", "util", "exec.mjs")).href;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -89,7 +90,7 @@ function start(t, command, args, options = {}) {
 }
 
 /** Start `hd run` with a fake Codex that has a helper process. A write run needs no MCP list call. */
-function startRun(t, dir, { command = node, prefix = [] } = {}) {
+function startRun(t, dir, { command = node, prefix = [], entry = bin } = {}) {
 	const target = join(dir, "fake-codex");
 	writeFileSync(target, `#!${node}\n${liveWithHelper(dir, "target")}\n`);
 	chmodSync(target, 0o755);
@@ -97,7 +98,7 @@ function startRun(t, dir, { command = node, prefix = [] } = {}) {
 	mkdirSync(tmp);
 	const usage = join(dir, "usage.jsonl");
 	const env = { ...process.env, HARNESS_DISPATCH_CODEX_PATH: target, HARNESS_DISPATCH_USAGE_FILE: usage, HARNESS_DISPATCH_USAGE: "on", HARNESS_DISPATCH_DEPTH: "0", TMPDIR: tmp };
-	const run = start(t, command, [...prefix, bin, "run", "--to", "codex", "--access", "write", "--prompt", "x", "--cwd", dir], { env });
+	const run = start(t, command, [...prefix, entry, "run", "--to", "codex", "--access", "write", "--prompt", "x", "--cwd", dir], { env });
 	const files = () => readdirSync(tmp, { recursive: true }).map(String);
 	return { ...run, usage, files };
 }
@@ -120,6 +121,17 @@ for (const signal of STOP_SIGNALS) {
 		assert.equal(readFileSync(run.usage, "utf8").trim().split("\n").length, 1);
 	});
 }
+
+// The harnesses run the bundle, not `bin/`. The bundle must install the handlers too.
+test("SIGTERM to the skill bundle stops the target and its helper", posixOnly, async (t) => {
+	const dir = sandbox(t);
+	const run = startRun(t, dir, { entry: bundle });
+	const pids = await until(() => readPids(dir, ["target", "target-helper"]), "the target and its helper start");
+	run.child.kill("SIGTERM");
+	const result = await run.ended;
+	assert.equal(result.signal, "SIGTERM", result.stderr);
+	await until(() => !pids.some(alive), "the target and its helper are gone", 5000);
+});
 
 test("a signal stops several children, in their own groups and not, and no new child starts", posixOnly, async (t) => {
 	const dir = sandbox(t);
@@ -158,8 +170,11 @@ test("a signal ends hd at once when no child runs", posixOnly, async (t) => {
 		await withStopSignals(() => { console.log("ready"); return new Promise(() => setTimeout(() => {}, 60000)); });`;
 	const run = start(t, node, ["--input-type=module", "-e", script], { cwd: dir });
 	await new Promise((resolve) => run.child.stdout.once("data", resolve));
+	const sent = Date.now();
 	run.child.kill("SIGTERM");
 	assert.equal((await run.ended).signal, "SIGTERM");
+	// With the end limit of 2 seconds in place of an end at once, this fails.
+	assert.ok(Date.now() - sent < 1900, "hd must not wait for its end limit");
 });
 
 test("a shell sees the exit code 128 + the signal number", posixOnly, async (t) => {
