@@ -18,6 +18,7 @@ import { TARGET_IDS } from "./harnesses/index.mjs";
 import { dispatch, doctor, listModels, listTargets } from "./index.mjs";
 import { validateRequest } from "./request.mjs";
 import { summarizeUsage } from "./usage.mjs";
+import { withStopSignals } from "../util/exec.mjs";
 
 const HELP = `harness-dispatch ${VERSION}: send a task to a different coding agent CLI.
 
@@ -146,11 +147,20 @@ function readSchema(flags, cwd) {
 /**
  * Run `hd`.
  *
+ * Without `io` this is the real program: `bin/harness-dispatch.mjs` and the
+ * skill script call it so. Only then a stop signal is handled. A test passes
+ * `io`, and the signals of the test process stay as they are.
+ *
  * @param {string[]} argv  Arguments without the program name.
  * @param {object} [io]  stdout, stderr, stdin, env, cwd, deps (effects).
  * @returns {Promise<number>} The exit code.
  */
-export async function main(argv, io = {}) {
+export function main(argv, io) {
+	return io ? runCommand(argv, io) : withStopSignals(() => runCommand(argv, {}));
+}
+
+/** Run one command with the given streams and effects. */
+async function runCommand(argv, io) {
 	const stdout = io.stdout ?? process.stdout;
 	const stderr = io.stderr ?? process.stderr;
 	const stdin = io.stdin ?? process.stdin;
