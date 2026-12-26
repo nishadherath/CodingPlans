@@ -13,7 +13,7 @@ Start with the [README](../README.md). The specification is [design/harness-disp
 ## Current state
 
 - **Release:** `0.4.1` on `main`, tag `v0.4.1` (2026-12-26). The tags `v0.4.0`, `v0.3.1` and `v0.3.0` are the releases before it. Tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit are new.
-- **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The repository is version 0.4.1. The operator approved the install of 0.4.1 after the push. The install record shows when it is done.
+- **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The repository is version 0.4.1. The four installed copies are version 0.4.1 too.
 - **Work in progress:** none. The stages P0, P2, P3, P4 and P5 of the analysis are not approved.
 - **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. No part of that work is approved.
 - **Optimization plan:** [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) names the skills that lower the cost of the work, gives a model and effort policy, and proposes the stages O0 to O6. The operator approved its stages on 2026-12-26. Results: [analysis/2026-12-26-o-stage-results.md](analysis/2026-12-26-o-stage-results.md) (baseline, prompt audit, listing cost, model and effort table). The acceptance review is [dispatch/2026-12-26-acceptance.md](dispatch/2026-12-26-acceptance.md).
@@ -26,10 +26,10 @@ Four skill folders serve seven harnesses. Each copy has `SKILL.md` and `scripts/
 
 | Skill folder | Copy | Harnesses that read it | Does each harness load the skill? |
 |---|---|---|---|
-| `~/.claude/skills/harness-dispatch` | Version 0.4.0 | Claude Code. OpenCode reads it too. | Yes. Claude Code desktop lists the skill and used it for the test dispatches. |
-| `~/.codex/skills/harness-dispatch` | Version 0.4.0 | Codex | Yes. A headless `codex exec` run read the skill and followed it. |
-| `~/.gemini/config/skills/harness-dispatch` | Version 0.4.0 | Antigravity | Yes. On 2026-11-21 an `agy` session listed its skills, and the list names `harness-dispatch`. Antigravity does not read the shared folder. |
-| `~/.agents/skills/harness-dispatch` (the shared folder) | Version 0.4.0 | ZCode, OpenCode, Cline, DeepSeek Harness | Yes, for each of the four. ZCode: its command-line program (version 0.17.1) lists the skill one time. OpenCode: the log of the desktop app (version 1.19.5) names the skill. Cline: a headless session (CLI 3.0.65) listed 51 skills, and `harness-dispatch` is one of them. DeepSeek Harness: the slash menu of the desktop app lists the skill under "Skills". |
+| `~/.claude/skills/harness-dispatch` | Version 0.4.1 | Claude Code. OpenCode reads it too. | Yes. Claude Code desktop lists the skill and used it for the test dispatches. |
+| `~/.codex/skills/harness-dispatch` | Version 0.4.1 | Codex | Yes. A headless `codex exec` run read the skill and followed it. |
+| `~/.gemini/config/skills/harness-dispatch` | Version 0.4.1 | Antigravity | Yes. On 2026-11-21 an `agy` session listed its skills, and the list names `harness-dispatch`. Antigravity does not read the shared folder. |
+| `~/.agents/skills/harness-dispatch` (the shared folder) | Version 0.4.1 | ZCode, OpenCode, Cline, DeepSeek Harness | Yes, for each of the four. ZCode: its command-line program (version 0.17.1) lists the skill one time. OpenCode: the log of the desktop app (version 1.19.5) names the skill. Cline: a headless session (CLI 3.0.65) listed 51 skills, and `harness-dispatch` is one of them. DeepSeek Harness: the slash menu of the desktop app lists the skill under "Skills". |
 
 Each "Yes" comes from output of the harness itself. The sources and the check commands are in [handoffs/2026-11-20-h5-skill-loading-check.md](handoffs/2026-11-20-h5-skill-loading-check.md).
 
@@ -41,8 +41,9 @@ History of the installs:
 - 2026-12-26: the operator approved the install of version 0.3.0, after the push of tag `v0.3.0`. The command was `node scripts/install-skill.mjs --apply`. It replaced the copy in each of the four folders.
 - 2026-12-26: the operator approved the install of version 0.3.1 (the narrow allow rule). The same command replaced the copy in each of the four folders again.
 - 2026-12-26: the operator approved the install of version 0.4.0 (with the approval of stage P1). The same command replaced the copy in each of the four folders. `--check` said `different` before and `current` after, for each folder.
+- 2026-12-26: the operator approved the install of version 0.4.1, after the push of tag `v0.4.1`. The same command replaced the copy in each of the four folders.
 
-The four installed copies are version 0.4.0 and were identical to release 0.4.0 (checked with `install-skill.mjs --check` on 2026-12-26, and `hd --version` prints 0.4.0). The proofs in the table are from version 0.2.2. Version 0.3.0 adds `--max-cost` and `hd usage`; no harness has loaded the new copy in a live session yet. Version 0.2.3 changes one sentence of `SKILL.md` and the version number, and the script behaves the same. After the install, ZCode still lists the skill one time, and `hd list` runs from the shared folder.
+The four installed copies are version 0.4.1 and were identical to release 0.4.1 (checked with `install-skill.mjs --check` on 2026-12-26, and `hd --version` prints 0.4.1). The proofs in the table are from version 0.2.2. Version 0.3.0 adds `--max-cost` and `hd usage`; no harness has loaded the new copy in a live session yet. Version 0.2.3 changes one sentence of `SKILL.md` and the version number, and the script behaves the same. After the install, ZCode still lists the skill one time, and `hd list` runs from the shared folder.
 
 OpenCode reads the shared folder and the Claude Code folder. It thus finds the skill two times, writes one warning about the duplicate name, and uses one copy. The copies are identical.
 
