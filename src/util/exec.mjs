@@ -170,6 +170,8 @@ function killDirect(child) {
  *   - beside it after `aloneMs`, when it is slow. The target must not run on for
  *     the whole limit. After a success of taskkill, the snapshot way gets the same
  *     time again to find what taskkill did not see.
+ * Only the snapshot way confirms the stop. taskkill reports success also when
+ * helpers stay (25 to 31 of them in 4 runs, 2026-12-27).
  *
  * taskkill knows only the process id. So it starts only while Node holds the id
  * (`holdsId`), and not when the snapshot way says that the id is of another program.
@@ -225,13 +227,13 @@ function stopWindowsTree(child, { env, started, snapshot, taskkill, aloneMs, lim
 			fallback = "running";
 			begin(taskkill(child.pid, started, env), (done) => {
 				fallback = done ? "done" : "failed";
-				if (!snapshotRuns) settle(done);
-				else if (done) timer = setTimeout(() => settle(true), aloneMs);
+				if (!snapshotRuns) settle(false);
+				else if (done) timer = setTimeout(() => settle(false), aloneMs);
 			});
 		};
 
 		// At the limit, stop both ways, and the direct child at least.
-		const limit = setTimeout(() => settle(fallback === "done"), limitMs);
+		const limit = setTimeout(() => settle(false), limitMs);
 		if (!started) {
 			beginTaskkill();
 			return;
@@ -242,12 +244,10 @@ function stopWindowsTree(child, { env, started, snapshot, taskkill, aloneMs, lim
 			snapshotRuns = false;
 			clearTimeout(timer);
 			if (done) settle(true);
-			// The id is of another program. After a success of taskkill that is no news.
-			else if (code === FOREIGN_ID) settle(fallback === "done");
-			// taskkill has no more rights than the snapshot way.
-			else if (code === STILL_THERE) settle(false);
-			else if (fallback === "done") settle(true);
-			else if (fallback === "failed") settle(false);
+			// FOREIGN_ID: taskkill knows only the id, and it is of another program.
+			// STILL_THERE: taskkill has no more rights than the snapshot way.
+			else if (code === FOREIGN_ID || code === STILL_THERE) settle(false);
+			else if (fallback === "done" || fallback === "failed") settle(false);
 			else beginTaskkill();
 		});
 	});

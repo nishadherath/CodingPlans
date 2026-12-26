@@ -25,16 +25,17 @@ let __ns_src_index_mjs;
 // ======================================================================
 // src/util/windows-tree.mjs
 __ns_src_util_windows_tree_mjs = (() => {
-// Stop a process tree on Windows without WMI.
+// Stop a process tree on Windows with process snapshots.
 //
-// Why: `taskkill /T` reads the process list from WMI. On a very loaded machine
-// that query is cancelled after about 30 seconds ("ERROR: Call cancelled",
-// measured on 2026-12-26), taskkill stops nothing, and the helpers of a target
-// run on. The Toolhelp snapshot of kernel32 has no such limit. Node cannot call
-// it without native code, so the PowerShell that is part of Windows does it.
+// Why not `taskkill /T`: it makes one process list and kills later, so a helper
+// that starts in between runs on. And it reads the list from WMI: on a very loaded
+// machine that query is cancelled after about 30 seconds ("ERROR: Call cancelled",
+// measured on 2026-12-26), and taskkill stops nothing. The Toolhelp snapshot of
+// kernel32 is fast, so this program can look again after each round. Node cannot
+// call it without native code, so the PowerShell that is part of Windows does it.
 //
-// Why not only this way: PowerShell starts more slowly than taskkill, and a
-// policy can forbid `Add-Type`. So `killTree` uses it as the second way.
+// Why not only this way: a policy can forbid `Add-Type`, and PowerShell can start
+// slowly. So `killTree` keeps taskkill as the fallback.
 
 
 
@@ -67,12 +68,19 @@ public static int[] Pairs() {
  */
 const DONE = 42;
 
+/** Exit code: another program has the id of the root now. A stop by that id would hit it. */
+const FOREIGN_ID = 3;
+
+/** Exit code: after all rounds, processes of the tree still run. */
+const STILL_THERE = 4;
+
 /**
  * The PowerShell program. Exit code DONE: a snapshot shows no process of the tree.
+ * Exit code 1 is an error of PowerShell itself, for example a policy.
  *
  * Windows uses process ids again. Three rules keep other programs safe:
- *   - The root must have started while `execute` started it. Exit code 3: another
- *     program has its id now.
+ *   - The root must have started while `execute` started it. Else the exit code is
+ *     FOREIGN_ID.
  *   - Each other process must have started after its parent. Windows keeps the id
  *     of a parent that is gone, so an old program can point to an id that a new
  *     process of the tree has now.
@@ -93,14 +101,14 @@ $held = @{}
 $start = @{ $root = $from }
 $first = Open-Held $root
 if ($first) {
-	if ($first.StartTime -lt $from -or $first.StartTime -gt $to) { exit 3 }
+	if ($first.StartTime -lt $from -or $first.StartTime -gt $to) { exit ${FOREIGN_ID} }
 	$held[$root] = $first
 	$start[$root] = $first.StartTime
 } else {
 	Start-Sleep -Milliseconds 100
 	$there = $true
 	try { $null = [Diagnostics.Process]::GetProcessById($root) } catch { $there = $false }
-	if ($there) { exit 3 }
+	if ($there) { exit ${FOREIGN_ID} }
 }
 for ($round = 0; $round -lt 50; $round++) {
 	$pairs = [Hd.Snapshot]::Pairs()
@@ -122,7 +130,7 @@ for ($round = 0; $round -lt 50; $round++) {
 	foreach ($process in $left) { try { $process.Kill() } catch { } }
 	Start-Sleep -Milliseconds 100
 }
-exit 1`;
+exit ${STILL_THERE}`;
 
 /**
  * The command that stops the tree of `root`.
@@ -140,7 +148,7 @@ function snapshotStop(root, started, env = process.env) {
 	const args = ["-NoProfile", "-NonInteractive", "-Command", program];
 	return { command: powershellPath(env), args, env: clean, detached: false, done: DONE };
 }
-return { powershellPath, snapshotStop };
+return { powershellPath, FOREIGN_ID, STILL_THERE, snapshotStop };
 })();
 
 // ======================================================================
@@ -168,18 +176,38 @@ __ns_src_util_exec_mjs = (() => {
 
 
 
-const { snapshotStop } = __ns_src_util_windows_tree_mjs;
+const { FOREIGN_ID, STILL_THERE, snapshotStop } = __ns_src_util_windows_tree_mjs;
 
 /**
- * The longest wait for the stop of a tree on Windows. It takes 1 second on an
- * idle machine and was seen to take more than 30 on a very loaded one. A longer
- * wait could pass the margin between `--timeout` and the time limit of the
- * caller (docs/usage.md).
+ * The longest wait for the stop of a tree on Windows. It takes about 2 seconds,
+ * and was seen to take more than 30 on a very loaded machine. A longer wait
+ * could pass the margin between `--timeout` and the time limit of the caller
+ * (docs/usage.md).
  */
 const KILL_LIMIT_MS = 45_000;
 
-/** When taskkill needs longer than this, the second way starts beside it. */
-const TASKKILL_ALONE_MS = 3000;
+/**
+ * When the snapshot way needs longer than this, taskkill starts beside it. The
+ * snapshot way needed 1.8 to 2.7 seconds with all processors busy (2026-12-27),
+ * so a usual stop does not start taskkill. A slow one still leaves taskkill 40
+ * seconds, and WMI cancels it after about 30.
+ */
+const SNAPSHOT_ALONE_MS = 5000;
+
+/**
+ * After the end of the target: the longest silence of an output pipe that a
+ * helper still holds. The rest of the output is in the pipe already and needs
+ * milliseconds. The time is for a machine that is so busy that this process does
+ * not run for some seconds, and for a helper that prints its last lines.
+ */
+const OUTPUT_WAIT_MS = 5000;
+
+/**
+ * The longest wait for output that still flows after the end of the target. A
+ * server can write for ever. It is shorter than KILL_LIMIT_MS, so the caller
+ * needs no other margin.
+ */
+const OUTPUT_LIMIT_MS = 30_000;
 
 /**
  * The signals that a caller, a terminal or a service manager sends to end a
@@ -216,122 +244,168 @@ function taskkillPath(env = process.env) {
 	return join(env.SystemRoot ?? env.windir ?? "C:\\Windows", "System32", "taskkill.exe");
 }
 
+/** The way of taskkill to stop the tree of `root`. The same shape as `snapshotStop`. */
+function taskkillStop(root, started, env) {
+	// Detached: not in the job of this process, so a stop of `hd` does not stop it.
+	return { command: taskkillPath(env), args: ["/PID", String(root), "/T", "/F"], env, detached: true, done: 0 };
+}
+
 /**
  * Stop a child and every process that it started.
  *
- * Windows: `taskkill /T /F` walks the tree. The absolute path is used so that
- * the call does not depend on PATH. POSIX: the child must have been started
- * with `detached: true` (its own process group). Then one signal to the
- * negative pid reaches the whole group.
+ * Windows: two programs can do it (see `stopWindowsTree`). POSIX: the child must
+ * have been started with `detached: true` (its own process group). Then one
+ * signal to the negative pid reaches the whole group.
  *
  * The caller must wait for the result before the process ends. On Windows the
- * direct child is in a job that ends with this process. taskkill finds the tree
- * from the direct child. If that is gone too early, the rest of the tree runs on.
- *
- * Known limit on Windows: taskkill makes its process list first and kills later.
- * It does not see a process that the tree starts in between.
+ * direct child and the snapshot way are in a job that ends with this process.
+ * The tree is found from the direct child. If that is gone too early, the rest
+ * of the tree runs on.
  *
  * @param {import("node:child_process").ChildProcess} child
  * @param {object}  [options]
  * @param {boolean} [options.group]  The child leads its own POSIX process group.
  * @param {{ from: number, to: number }} [options.started]  The time before and
- *   after the start of the child. Without it, the second way on Windows is not used.
- * @param {string} [options.taskkill]  A test replaces it.
- * @returns {Promise<void>}  Settles when the stop is done. It never rejects. On
- *   POSIX the signal is sent before the function returns.
+ *   after the start of the child. Without it, the snapshot way is not used.
+ * @param {Function} [options.snapshot]  The two ways of Windows and their times.
+ * @param {Function} [options.taskkill]  A test replaces them.
+ * @param {number}   [options.aloneMs]
+ * @param {number}   [options.limitMs]
+ * @returns {Promise<boolean>}  Settles when the stop is done. True when the stop
+ *   of each process that was found is confirmed. It never rejects. On POSIX the
+ *   signal is sent before the function returns.
  */
-function killTree(child, { group = false, platform = process.platform, env = process.env, started, taskkill = taskkillPath(env) } = {}) {
-	const pid = child.pid;
-	if (!pid) return Promise.resolve();
-	const fallback = () => {
-		try {
-			child.kill("SIGKILL");
-		} catch {
-			// The child is already gone.
-		}
-	};
+function killTree(child, options = {}) {
+	const { group = false, platform = process.platform, env = process.env, started, snapshot = snapshotStop, taskkill = taskkillStop, aloneMs = SNAPSHOT_ALONE_MS, limitMs = KILL_LIMIT_MS } = options;
+	if (!child.pid) return Promise.resolve(true);
 	if (platform === "win32") {
-		// The child has ended, but a helper can still hold its output pipe. Node has
-		// closed its handle, so Windows can give the id to another program. taskkill
-		// would then stop that program. The helper runs on: nothing leads to it safely.
-		if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-		return stopWindowsTree(child, { env, started, taskkill, fallback });
+		// The child has ended, but a helper can still hold its output pipe. The id of
+		// the child is free then. The helper runs on: nothing leads to it safely.
+		if (!holdsId(child)) return Promise.resolve(false);
+		return stopWindowsTree(child, { env, started, snapshot, taskkill, aloneMs, limitMs });
+	}
+	if (!group) {
+		killDirect(child);
+		return Promise.resolve(false);
 	}
 	try {
-		if (group) process.kill(-pid, "SIGKILL");
-		else child.kill("SIGKILL");
-	} catch {
-		fallback();
+		process.kill(-child.pid, "SIGKILL");
+		return Promise.resolve(true);
+	} catch (error) {
+		killDirect(child);
+		// ESRCH: the group is empty. After another error nobody knows.
+		return Promise.resolve(error.code === "ESRCH");
 	}
-	return Promise.resolve();
 }
 
 /**
- * The Windows part of `killTree`: taskkill first, because it is fast on a usual
- * machine. When it fails or is slow, the snapshot way starts (windows-tree.mjs).
- * The first that succeeds ends the wait and stops the other one.
+ * True while Node has not seen the end of the child. Until then Node has an open
+ * handle, and Windows does not give the id to another program. After that, a stop
+ * by the id can hit a program of the user.
  */
-function stopWindowsTree(child, { env, started, taskkill, fallback }) {
-	return new Promise((resolve) => {
-		const helpers = [];
-		let open = 0;
-		let settled = false;
-		let second = started ? () => begin(snapshotStop(child.pid, started, env)) : null;
+function holdsId(child) {
+	return child.exitCode === null && child.signalCode === null;
+}
 
-		const settle = () => {
+/** Stop the direct child only. Node uses its handle on Windows, so a reused id is safe here. */
+function killDirect(child) {
+	try {
+		child.kill("SIGKILL");
+	} catch {
+		// The child is already gone.
+	}
+}
+
+/**
+ * The Windows part of `killTree`.
+ *
+ * The snapshot way (windows-tree.mjs) goes first. It looks again after each round,
+ * so it also finds a helper that starts while the stop works. taskkill makes one
+ * process list and kills later, and such a helper stays. taskkill is the fallback:
+ *   - at once, when the snapshot way fails (a policy can forbid it);
+ *   - beside it after `aloneMs`, when it is slow. The target must not run on for
+ *     the whole limit. After a success of taskkill, the snapshot way gets the same
+ *     time again to find what taskkill did not see.
+ * Only the snapshot way confirms the stop. taskkill reports success also when
+ * helpers stay (25 to 31 of them in 4 runs, 2026-12-27).
+ *
+ * taskkill knows only the process id. So it starts only while Node holds the id
+ * (`holdsId`), and not when the snapshot way says that the id is of another program.
+ * One small gap stays: the child can end by itself after taskkill started and
+ * before taskkill reads its process list.
+ */
+function stopWindowsTree(child, { env, started, snapshot, taskkill, aloneMs, limitMs }) {
+	return new Promise((resolve) => {
+		const programs = [];
+		let snapshotRuns = false;
+		/** The state of taskkill: null (not started), "running", "done" or "failed". */
+		let fallback = null;
+		let settled = false;
+		let timer;
+
+		const settle = (confirmed) => {
+			if (settled) return;
 			settled = true;
-			clearTimeout(alone);
+			clearTimeout(timer);
 			clearTimeout(limit);
-			resolve();
+			// A program that works on could use an id that another program has by then.
+			for (const program of programs) if (program.exitCode === null) program.kill();
+			if (!confirmed) killDirect(child);
+			resolve(confirmed);
 		};
-		const stopHelpers = () => {
-			for (const helper of helpers) if (helper.exitCode === null) helper.kill();
-		};
-		const beginSecond = () => {
-			const start = second;
-			second = null;
-			start?.();
-		};
-		const begin = ({ command, args, env: own = env, detached = true, done = 0 }) => {
-			open += 1;
+
+		/** Start one way. `onEnd` gets its exit code, or null when it did not start or was killed. */
+		const begin = ({ command, args, env: own, detached, done }, onEnd) => {
 			let ended = false;
 			// Node reports a failed start two times, as `error` and as `close`.
-			const end = (stopped) => {
+			const end = (code) => {
 				if (ended || settled) return;
 				ended = true;
-				open -= 1;
-				if (stopped) {
-					stopHelpers();
-					settle();
-					return;
-				}
-				beginSecond();
-				if (open > 0 || settled) return;
-				// No way worked. Stop the direct child at least.
-				fallback();
-				settle();
+				onEnd(code === done, code);
 			};
 			try {
-				// taskkill is detached: not in the job of this process, so a stop of `hd` does
-				// not stop it. PowerShell cannot be (see DONE in windows-tree.mjs).
-				const helper = spawn(command, args, { env: own, stdio: "ignore", windowsHide: true, detached });
-				helpers.push(helper);
-				helper.on("error", () => end(false));
-				helper.on("close", (code) => end(code === done));
+				const program = spawn(command, args, { env: own, stdio: "ignore", windowsHide: true, detached });
+				programs.push(program);
+				program.on("error", () => end(null));
+				program.on("close", end);
 			} catch {
-				end(false);
+				end(null);
 			}
 		};
 
-		const alone = setTimeout(beginSecond, TASKKILL_ALONE_MS);
-		// At the limit, stop both ways: a later taskkill could use a process id that
-		// another program has by then. Stop the direct child at least.
-		const limit = setTimeout(() => {
-			stopHelpers();
-			fallback();
-			settle();
-		}, KILL_LIMIT_MS);
-		begin({ command: taskkill, args: ["/PID", String(child.pid), "/T", "/F"] });
+		const beginTaskkill = () => {
+			if (fallback || settled) return;
+			if (!holdsId(child)) {
+				fallback = "failed";
+				if (!snapshotRuns) settle(false);
+				return;
+			}
+			fallback = "running";
+			begin(taskkill(child.pid, started, env), (done) => {
+				fallback = done ? "done" : "failed";
+				if (!snapshotRuns) settle(false);
+				else if (done) timer = setTimeout(() => settle(false), aloneMs);
+			});
+		};
+
+		// At the limit, stop both ways, and the direct child at least.
+		const limit = setTimeout(() => settle(false), limitMs);
+		if (!started) {
+			beginTaskkill();
+			return;
+		}
+		snapshotRuns = true;
+		timer = setTimeout(beginTaskkill, aloneMs);
+		begin(snapshot(child.pid, started, env), (done, code) => {
+			snapshotRuns = false;
+			clearTimeout(timer);
+			if (done) settle(true);
+			// FOREIGN_ID: taskkill knows only the id, and it is of another program.
+			// STILL_THERE: taskkill has no more rights than the snapshot way.
+			else if (code === FOREIGN_ID || code === STILL_THERE) settle(false);
+			else if (fallback === "done" || fallback === "failed") settle(false);
+			else beginTaskkill();
+		});
 	});
 }
 
@@ -341,6 +415,17 @@ function stopWindowsTree(child, { env, started, taskkill, fallback }) {
  * The result always has the same shape. A failure to start is reported in
  * `spawnError`; a timeout is reported in `timedOut`. The dispatch engine
  * needs this because each outcome maps to a different error code.
+ *
+ * The result comes when the child has ended and its output is closed. A helper of
+ * the child can hold the output for ever. So after the end of the child, the wait
+ * has its own limits (`outputWaitMs`, `outputLimitMs`), and `timeoutMs` does not
+ * count any more: the child is finished, and its result is real. Such a helper is
+ * not stopped. It can be a server that the task had to start.
+ *
+ * `helperMayRun` is true when a process that the child started can still run, as
+ * far as this function can see: something held the output at the end, or the stop
+ * after a timeout was not confirmed. False is not a proof that none runs: a
+ * process that left the tree and holds no output is not visible.
  *
  * After a stop signal (see `withStopSignals`) no child starts: the result then
  * has a `spawnError` with the code ECANCELED.
@@ -355,11 +440,15 @@ function stopWindowsTree(child, { env, started, taskkill, fallback }) {
  * @param {boolean}  [options.killTree=false]  On timeout, stop the whole tree.
  * @param {number}   [options.graceMs=3000]    After a tree kill, the longest wait
  *                                             for the output pipes to close.
+ * @param {number}   [options.outputWaitMs=5000]   After the end of the child, the
+ *                                             longest silence of an open output.
+ * @param {number}   [options.outputLimitMs=30000]  The longest wait in total then.
  * @returns {Promise<{code: number|null, signal: string|null, stdout: string,
- *   stderr: string, timedOut: boolean, spawnError: Error|null, durationMs: number}>}
+ *   stderr: string, timedOut: boolean, spawnError: Error|null,
+ *   helperMayRun: boolean, durationMs: number}>}
  */
 function execute(command, args = [], options = {}) {
-	const { cwd, env = process.env, timeoutMs = 120_000, input, killTree: tree = false, graceMs = 3000 } = options;
+	const { cwd, env = process.env, timeoutMs = 120_000, input, killTree: tree = false, graceMs = 3000, outputWaitMs = OUTPUT_WAIT_MS, outputLimitMs = OUTPUT_LIMIT_MS } = options;
 	// Without its own process group a POSIX child cannot be stopped as a tree.
 	const group = tree && process.platform !== "win32";
 
@@ -369,35 +458,51 @@ function execute(command, args = [], options = {}) {
 		let stderr = "";
 		let timedOut = false;
 		let settled = false;
+		let helperMayRun = false;
 		let timer;
 		let grace;
+		let silence;
+		let outputLimit;
 		let killed = null;
+		/** The end of the child itself: { code, signal }. Its output can still be open. */
+		let ended = null;
 
 		const finish = (code, signal, spawnError = null) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
 			clearTimeout(grace);
+			clearTimeout(silence);
+			clearTimeout(outputLimit);
 			running.delete(stop);
-			resolve({ code, signal, stdout, stderr, timedOut, spawnError, durationMs: Date.now() - startedAt });
+			resolve({ code, signal, stdout, stderr, timedOut, spawnError, helperMayRun, durationMs: Date.now() - startedAt });
+		};
+
+		// Something still holds the output pipes. Close this side of them: an open pipe
+		// keeps this process alive.
+		const leaveOutput = () => {
+			if (settled) return;
+			helperMayRun = true;
+			child.stdout?.destroy();
+			child.stderr?.destroy();
+			finish(ended?.code ?? null, ended ? ended.signal : "SIGKILL");
 		};
 
 		// Stop the child, then wait at most `waitMs` for its output pipes to close.
 		const stop = (waitMs) => {
 			if (killed) return;
+			clearTimeout(silence);
+			clearTimeout(outputLimit);
 			if (tree) killed = killTree(child, { group, started });
 			else {
 				child.kill("SIGKILL");
-				killed = Promise.resolve();
+				killed = Promise.resolve(false);
 			}
-			killed.then(() => {
+			killed.then((confirmed) => {
 				if (settled) return;
+				helperMayRun = !confirmed;
 				// A grandchild that survives can keep the pipes open. Do not wait for it.
-				grace = setTimeout(() => {
-					child.stdout?.destroy();
-					child.stderr?.destroy();
-					finish(null, "SIGKILL");
-				}, waitMs);
+				grace = setTimeout(leaveOutput, waitMs);
 			});
 		};
 
@@ -432,19 +537,29 @@ function execute(command, args = [], options = {}) {
 		child.stderr?.setEncoding("utf8");
 		child.stdout?.on("data", (d) => {
 			stdout += d;
+			silence?.refresh();
 		});
 		child.stderr?.on("data", (d) => {
 			stderr += d;
+			silence?.refresh();
 		});
 
+		child.on("exit", (code, signal) => {
+			ended = { code, signal };
+			if (killed) return;
+			// The task is finished. A late timeout would hide its result.
+			clearTimeout(timer);
+			outputLimit = setTimeout(leaveOutput, outputLimitMs);
+			silence = setTimeout(leaveOutput, outputWaitMs);
+		});
 		child.on("error", (error) => {
 			// ENOENT here is the exact failure this package exists to prevent.
 			// An error after a successful start (a failed kill) is not fatal.
 			if (child.pid === undefined) finish(null, null, error);
 		});
 		child.on("close", (code, signal) => {
-			// The child can end before taskkill reaches the rest of the tree. The
-			// caller can end at once after this result, so wait for taskkill.
+			// The child can end before the stop reaches the rest of the tree. The
+			// caller can end at once after this result, so wait for the stop.
 			if (killed) killed.then(() => finish(code, signal));
 			else finish(code, signal);
 		});
@@ -522,6 +637,9 @@ async function withStopSignals(task) {
 /**
  * Run a command and buffer its output. Rejects on spawn failure, timeout and
  * (by default) a non-zero exit. The legacy `coding-plans` code uses this.
+ *
+ * A finished command whose helper holds the output gives its real result (see
+ * `execute`). Up to version 0.4.1 it was a timeout.
  *
  * @param {string}   command      Absolute path, or a bare name when you have
  *                                 already proven it spawns.

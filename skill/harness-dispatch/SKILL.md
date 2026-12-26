@@ -53,9 +53,9 @@ What access `read` means for each target:
 
 | Target | Read access |
 |---|---|
-| Claude Code | No shell tools, no edit tools, no MCP servers, no user, project or local settings, no hooks from them. Managed settings still apply. |
-| Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and configured MCP servers are off. **The built-in web tool stays available.** |
-| Antigravity | Every shell command is refused. File tools are refused by plan mode. MCP and browser tools were not tested in read mode. |
+| Claude Code | No shell tools, no edit tools, no MCP servers, no user, project or local settings, no hooks from them. Managed settings still apply. Only the tools for file read, file search, web search, sub-agents and skills are on. |
+| Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and configured MCP servers are off. The built-in web tool is off. |
+| Antigravity | Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session. The web search stays available. |
 
 For all targets: do not put content from a source that you do not trust into a dispatch.
 

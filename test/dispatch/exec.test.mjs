@@ -219,11 +219,12 @@ test("Windows stop: the snapshot way goes first, and its success needs no taskki
 	assert.equal(alive(child.pid), true, "the direct child is left to the way that reported success");
 });
 
-test("Windows stop: taskkill starts at once when the snapshot way fails", bounded, async (t) => {
+// taskkill reports success also when helpers stay. So its success alone is never a confirmed stop.
+test("Windows stop: taskkill starts at once when the snapshot way fails, and its success is not confirmed", bounded, async (t) => {
 	const dir = treeFolder(t);
 	const { child, options } = startChild(t);
 	const confirmed = await killTree(child, { ...options, snapshot: snapshotEnds(dir, 1), taskkill: taskkillEnds(dir, 0), aloneMs: NEVER_MS });
-	assert.equal(confirmed, true);
+	assert.equal(confirmed, false);
 	assert.ok(readPid(dir, "snapshot") && readPid(dir, "taskkill"), "both ways ran");
 });
 
@@ -264,18 +265,18 @@ test("Windows stop: beside a slow snapshot way, the success of taskkill ends the
 	const slow = JSON.stringify(join(dir, "snapshot.pid"));
 	const taskkill = fakeWay(dir, "taskkill", `setInterval(() => { if (fs.existsSync(${slow}) && fs.readFileSync(${slow}, 'utf8')) process.exit(0); }, 20)`, 0);
 	const confirmed = await killTree(child, { ...options, snapshot: fakeWay(dir, "snapshot", LIVE, 42), taskkill, aloneMs: 100 });
-	assert.equal(confirmed, true);
+	assert.equal(confirmed, false);
 	await assertGone([readPid(dir, "snapshot")]);
 });
 
 test("Windows stop: after the success of taskkill, the snapshot way still gets time to find new helpers", bounded, async (t) => {
 	const dir = treeFolder(t);
 	const { child, options } = startChild(t);
-	// The snapshot way ends some time after taskkill, and it says that processes are left.
+	// The snapshot way ends some time after taskkill, and it says that no process is left.
 	const done = JSON.stringify(join(dir, "taskkill.pid"));
-	const snapshot = fakeWay(dir, "snapshot", `setInterval(() => { if (fs.existsSync(${done})) setTimeout(() => process.exit(4), 300); }, 20)`, 42);
+	const snapshot = fakeWay(dir, "snapshot", `setInterval(() => { if (fs.existsSync(${done})) setTimeout(() => process.exit(42), 300); }, 20)`, 42);
 	// `aloneMs` is also the time that the snapshot way gets after a success of taskkill.
-	assert.equal(await killTree(child, { ...options, snapshot, taskkill: taskkillEnds(dir, 0), aloneMs: 5000 }), false, "the later and better knowledge wins");
+	assert.equal(await killTree(child, { ...options, snapshot, taskkill: taskkillEnds(dir, 0), aloneMs: 5000 }), true, "the later and better knowledge wins");
 });
 
 test("Windows stop: the wait ends after 45 seconds, both ways are stopped, and the result is not confirmed", bounded, async (t) => {
@@ -309,7 +310,7 @@ test("killTree on Windows stops the tree with taskkill when a policy forbids Add
 		code = spawnSync(way.command, way.args, { env: way.env, windowsHide: true }).status;
 		return way;
 	};
-	assert.equal(await killTree(child, { started, snapshot, aloneMs: NEVER_MS }), true);
+	assert.equal(await killTree(child, { started, snapshot, aloneMs: NEVER_MS }), false, "taskkill does not confirm");
 	assert.equal(code, 1, "the policy stops the program, and no code of its own says so");
 	await assertGone(pids);
 });
@@ -317,7 +318,7 @@ test("killTree on Windows stops the tree with taskkill when a policy forbids Add
 test("killTree on Windows stops the tree with taskkill when the snapshot way is slow", windowsOnly, async (t) => {
 	const dir = treeFolder(t);
 	const { child, started, pids } = await startTree(dir);
-	assert.equal(await killTree(child, { started, snapshot: fakeWay(dir, "snapshot", LIVE, 42), aloneMs: 0 }), true);
+	assert.equal(await killTree(child, { started, snapshot: fakeWay(dir, "snapshot", LIVE, 42), aloneMs: 0 }), false, "taskkill does not confirm");
 	await assertGone(pids);
 });
 

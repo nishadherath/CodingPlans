@@ -87,7 +87,7 @@ const adapter = {
 		return { args, stdin: null, tempFiles: [] };
 	},
 
-	parseOutput(result) {
+	parseOutput(result, ctx) {
 		const object = parseJsonLoose(result.stdout);
 		if (!object || Array.isArray(object)) {
 			const text = `${result.stderr}\n${result.stdout}`;
@@ -97,6 +97,9 @@ const adapter = {
 			return failure("bad-output", "Antigravity did not print one JSON object on stdout.");
 		}
 
+		// After a resume, the program repeats the structured output of an earlier turn
+		// (1.6.4, 2026-12-27). In a run without a schema it is not an answer.
+		const structured = ctx?.request && !ctx.request.schema ? null : object.structured_output ?? null;
 		const usage = object.usage ?? {};
 		const denied = deniedActions(object.denied_actions);
 		const common = {
@@ -119,7 +122,7 @@ const adapter = {
 		// run ends with status SUCCESS and an empty answer, and `denied_actions`
 		// names what was needed. That is a failure of the task, not an answer.
 		// The stderr text suggests a bypass flag. It is not copied to the message.
-		if (denied.length > 0 && pickString(object.response) === null && (object.structured_output ?? null) === null) {
+		if (denied.length > 0 && pickString(object.response) === null && structured === null) {
 			return {
 				...failure(
 					"permission-denied",
@@ -138,7 +141,6 @@ const adapter = {
 			return { ...failure(code, `Antigravity failed. Exit code ${result.code}, status ${status}. ${tailText(detail)}`), ...common };
 		}
 		const text = pickString(object.response);
-		const structured = object.structured_output ?? null;
 		if (text === null && structured === null) {
 			return { ...failure("bad-output", "The Antigravity result has no response and no structured output."), ...common };
 		}

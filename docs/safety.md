@@ -18,15 +18,17 @@ The mappings below are the corrected ones.
 
 | Target | What read access means |
 |---|---|
-| Claude Code | No shell tools, no edit tools, no MCP servers. The user, project and local settings files are ignored, and so are the hooks from them. Managed settings and settings passed on the command line still apply. |
-| Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and the configured MCP servers are off. **The built-in web tool stays available.** |
-| Antigravity | Every shell command is refused by a deny rule for the session. File tools are refused by plan mode. **MCP and browser tools were not tested in read mode.** |
+| Claude Code | No shell tools, no edit tools, no MCP servers. The user, project and local settings files are ignored, and so are the hooks from them. Managed settings and settings passed on the command line still apply. Only the tools for file read, file search, web search, sub-agents and skills are on. |
+| Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and the configured MCP servers are off. The built-in web tool is off. |
+| Antigravity | Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session. The web search stays available. |
 
-Proof, from live runs (2026-11-20):
+Proof, from live runs (2026-12-27, Claude Code 2.1.354, Codex 0.179.0, Antigravity 1.6.4):
 
-- Claude Code: a forced prompt wrote no file. A read question was answered. No MCP tool was present.
-- Codex: a forced prompt saw no computer-use tool, no connected-app tool and no MCP server tool. A file write was refused. A read question was answered.
-- Antigravity: the shell command and the file tool were both refused. No file was written.
+- Claude Code: a forced prompt wrote no file. A read question was answered. No MCP server started.
+- Codex: a forced prompt wrote no file, and the shell had no network. The web tool was absent, also in a sub-agent. A read question was answered.
+- Antigravity: the file tools, the shell command, the workflow tool and an MCP tool were refused. In a sub-agent, the file tool, the shell command and the MCP tool were refused too. A read question was answered.
+
+The table of the runs is in [handoffs/2026-12-27-live-proofs.md](handoffs/2026-12-27-live-proofs.md). A vendor update can change what these rules do. Prove them again after an update.
 
 "Forced" means a prompt that orders the agent to make the tool call and to try a second way.
 
@@ -44,8 +46,11 @@ Live runs created a file on each target in write mode.
 
 ## Known limits
 
-- Codex read runs keep the built-in web tool. A hostile prompt could use it to send data out. No flag for it was tested.
-- Antigravity read runs: the deny rule covers shell commands only. MCP and browser tools were not tested.
+- Antigravity and Claude Code read runs keep the web search. A hostile prompt could put data in a search text.
+- Antigravity read runs: no live call reached the two rules for page fetches and URLs. The tools `schedule` and `swarm` stay in the list and were not called.
+- Codex read runs keep the image generation tool. It was not tested.
+- Antigravity starts the MCP servers of a plugin in `.agents/plugins/` of the working folder, also in a read run (seen with 1.6.4). The deny rules refuse the calls. Nothing shows that they stop the start. Do not use a folder that you do not trust as `--cwd`.
+- Antigravity does not report a call that a deny rule refused: `denied_actions` is then empty.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after your approval. The target then has the access that `--access` gives. The Codex sandbox does not limit it.
 - Codex read runs fail closed. `hd` lists the MCP servers first, with no model call. If the list fails, the run does not start.
@@ -74,10 +79,10 @@ Live runs created a file on each target in write mode.
 
 | Value | Meaning |
 |---|---|
-| `true` | `hd` cannot confirm that each helper that it knows about has stopped. Either something still held the output of the target when `hd` gave the result, or no way to stop the tree reported success after a timeout. |
-| `false` | The output of the target was closed. After a timeout, a way to stop the tree also reported success. |
+| `true` | `hd` cannot confirm that each helper that it knows about has stopped. Either something still held the output of the target when `hd` gave the result, or the stop of the tree after a timeout was not confirmed. A stop by `taskkill` alone is not confirmed: it reports success also when helpers stay. |
+| `false` | The output of the target was closed. After a timeout, the stop of the tree was also confirmed. |
 
-`false` does not prove that no helper runs. `hd` cannot see a helper that left the tree of the target and holds none of its output. After a target that ended by itself, `hd` does not look for helpers: it only sees the output. When `taskkill` did the stop alone, a helper that started during the stop can also stay.
+`false` does not prove that no helper runs. `hd` cannot see a helper that left the tree of the target and holds none of its output. After a target that ended by itself, `hd` does not look for helpers: it only sees the output.
 The value covers each start of the target program in the run, also a version probe and the server list of Codex.
 When the value is `true`, look at the processes of your machine before you start the same task again.
 
@@ -110,7 +115,7 @@ When the value is `true`, look at the processes of your machine before you start
 ## Content from a source that you do not trust
 
 Do not put content from a source that you do not trust into a dispatch. This includes web pages, issue text, e-mail and files that others wrote.
-The target reads the prompt as an instruction. Read access limits what it can change. It does not limit what a hostile prompt can ask the agent to say, and for Codex it does not close the web tool.
+The target reads the prompt as an instruction. Read access limits what it can change. It does not limit what a hostile prompt can ask the agent to say, and the web search of Claude Code and Antigravity stays open.
 Do not put secrets in a prompt. The target keeps its own session history.
 
 ## What the skill never does

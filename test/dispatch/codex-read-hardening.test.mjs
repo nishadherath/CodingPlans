@@ -204,8 +204,8 @@ test("SKILL.md and the contract say exactly what the live runs prove about read 
 	assert.match(row("Claude Code"), /No shell tools, no edit tools, no MCP servers, no user, project or local settings, no hooks from them\. Managed settings still apply\./);
 	assert.match(row("Codex"), /read-only sandbox with no approval/);
 	assert.match(row("Codex"), /Plugins, connected apps, computer-use, browser features, hooks and configured MCP servers are off\./);
-	assert.match(row("Codex"), /built-in web tool stays available/);
-	assert.match(row("Antigravity"), /Every shell command is refused\. File tools are refused by plan mode\. MCP and browser tools were not tested in read mode\./);
+	assert.match(row("Codex"), /The built-in web tool is off\./);
+	assert.match(row("Antigravity"), /Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session\. The web search stays available\./);
 	assert.match(skill, /do not put content from a source that you do not trust into a dispatch/);
 	assert.doesNotMatch(skill, /Computer-use and connected-app tools stay available/, "the old claim is gone");
 	const contract = readFileSync(join(root, "docs", "design", "harness-dispatch-contract.md"), "utf8");

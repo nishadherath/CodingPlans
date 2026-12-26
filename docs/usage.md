@@ -26,7 +26,7 @@ node <skill folder>/scripts/hd.mjs <command> ...                  # the installe
 | `hd doctor [--to <id>]` | Installed, startable, signed in. | No |
 | `hd models --to <id>` | Model ids. Only Antigravity can list them. For the others the result says so. | No |
 | `hd help` | Print the help. | No |
-| `hd --version` | Print the version (`0.4.1`). | No |
+| `hd --version` | Print the version (`0.5.0`). | No |
 | `hd usage` | Totals of past runs, by target and model. See [the use record](#the-use-record). | No |
 
 Target ids: `claude`, `codex`, `antigravity`.
@@ -128,7 +128,7 @@ Each `run` prints the same fields, for a success and for a failure.
 | `helper_may_run` | `true` when a helper process of the target can still run, as far as `hd` can see. `false` is not a proof that none runs. See [safety](safety.md#what-helper_may_run-says). |
 | `log_file` | The raw `stdout` and `stderr` of the target. `null` when no file was written. |
 
-The log file is in a folder for your user in the temporary folder of the operating system: `harness-dispatch-<user id or name>/`. A hyphen in the name becomes `_`. The file can hold private code.
+The log file is in a folder for your user in the temporary folder of the operating system: `harness-dispatch-<user id or name>/`. A name with a character other than A-Z, a-z, 0-9 and dot, or with more than 64 characters, is cleaned and cut, and gets `_` and 12 characters of its hash. The file can hold private code.
 When a file, a link or a folder of another user has that name, `hd` uses a new folder `harness-dispatch-<user id or name>-XXXXXX`. When `hd` cannot make a safe folder, the result is `target-error`, and the target does not start.
 At each `run`, `hd` deletes the logs that are older than 7 days, in your folder and in those new folders. It removes a new folder when it is empty and older than 7 days. See [safety](safety.md#what-hd-writes-to-disk).
 The envelope holds no account email and no raw authentication text.

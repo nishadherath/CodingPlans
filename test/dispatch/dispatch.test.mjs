@@ -127,6 +127,23 @@ test("helper_may_run comes from the runner, for a success, a timeout and a failu
 	}
 });
 
+// Seen with Antigravity 1.6.4 on 2026-12-27: a resumed run repeats the value of an earlier turn.
+test("antigravity: a repeated structured output is no answer when the request has no schema", async () => {
+	const box = sandbox();
+	try {
+		const run = (response, request = {}) => {
+			const stdout = JSON.stringify({ conversation_id: "c1", status: "SUCCESS", response, structured_output: { answer: "old" } });
+			return dispatch(makeRequest({ to: "antigravity", cwd: box.dir, resume: "c1", ...request }), { env: box.env, exec: fakeExec(makeResult({ stdout })), tmpRoot: box.tmpRoot });
+		};
+		const plain = await run("New text.");
+		assert.deepEqual([plain.ok, plain.text, plain.structured], [true, "New text.", null]);
+		assert.equal((await run("")).error.code, "bad-output");
+		assert.deepEqual((await run("", { schema: { path: "schema.json" } })).structured, { answer: "old" });
+	} finally {
+		box.cleanup();
+	}
+});
+
 // The server list of a Codex read run starts the same program, so its helpers count too.
 test("helper_may_run also covers the call that prepares a run", async () => {
 	const box = sandbox();
