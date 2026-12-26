@@ -11,6 +11,8 @@ import * as __imp_2_node_fs from "node:fs";
 const { accessSync, constants, existsSync, readdirSync, statSync, readFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync, appendFileSync, rmSync, writeFileSync } = __imp_2_node_fs;
 import * as __imp_3_node_os from "node:os";
 const { homedir, userInfo, tmpdir } = __imp_3_node_os;
+import * as __imp_4_node_crypto from "node:crypto";
+const { createHash } = __imp_4_node_crypto;
 
 let __ns_src_dispatch_parse_mjs;
 let __ns_src_dispatch_envelope_mjs;
@@ -2264,6 +2266,7 @@ __ns_src_dispatch_logs_mjs = (() => {
 
 
 
+
 /** Logs older than this many days are deleted. */
 const LOG_DAYS_DEFAULT = 7;
 
@@ -2292,14 +2295,30 @@ function defaultUserKey() {
 /**
  * The folder name of a user. A character outside a safe set cannot change the path.
  *
- * A hyphen in the key becomes `_`. The hyphen separates the key from the random
- * part of a sibling folder. So the folder of the user `bob-abcdef` can never
- * look like a sibling folder of the user `bob`. This protects Windows, where
- * no owner check exists.
+ * A usual key (only A-Z, a-z, 0-9 and dot, at most 64 characters) is the name
+ * itself, so most users keep the folder of the earlier versions. Each other key
+ * must be cleaned or cut, and then two users can get the same text (`a-b` and
+ * `a_b`). So such a name also gets `_` and 12 hex digits of the sha256 of the
+ * full key. It always holds a `_`, which a usual name never does.
+ *
+ * No name holds a hyphen after the prefix. The hyphen separates the name from
+ * the random part of a sibling folder. So the folder of the user `bob-abcdef`
+ * can never look like a sibling folder of the user `bob`. This protects
+ * Windows, where no owner check exists.
+ *
+ * Case: the key is used as it is. Windows treats two account names that differ
+ * only in case as one user. For a usual key the two spellings give one folder,
+ * because the file system ignores case too. For another key they give two
+ * folders of the same user: each run cleans only the folders of its spelling.
+ * No other account can have either spelling.
  */
 function logFolderName(userKey) {
-	const safe = String(userKey ?? "").replace(/[^A-Za-z0-9._]/g, "_").slice(0, 64) || "user";
-	return `harness-dispatch-${safe}`;
+	const key = String(userKey ?? "");
+	if (/^[A-Za-z0-9.]{1,64}$/.test(key)) return `harness-dispatch-${key}`;
+	const digest = createHash("sha256").update(key).digest("hex").slice(0, 12);
+	// 51 + `_` + 12: the part after the prefix stays within 64 characters.
+	const cleaned = key.replace(/[^A-Za-z0-9._]/g, "_").slice(0, 51);
+	return `harness-dispatch-${cleaned}_${digest}`;
 }
 
 /** The numeric id of this user. Windows has none: then no owner check applies. */
