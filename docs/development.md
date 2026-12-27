@@ -47,7 +47,7 @@ The files use LF line endings (`.gitattributes`). The bundle must be byte-reprod
 
 ## The package
 
-The package is `private`: it is not on the npm registry. People install it from a tag with `npx --package github:...` ([install](install.md)), so what a tag holds is what they get.
+The package is `private`: it is not on the npm registry. People install it from a release tag, with `npx` and a `github:` address ([install](install.md)), so what a tag holds is what they get.
 `files` in `package.json` lists what npm packs. After a change of it, run `npm pack --dry-run` and read the list.
 The release tag in [README.md](../README.md) and [install.md](install.md) is written by hand. Change it with each release.
 

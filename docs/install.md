@@ -21,8 +21,8 @@ node bin/harness-dispatch.mjs doctor
 Without a clone:
 
 ```powershell
-npx --yes github:nishadherath/CodingPlans#v0.6.0 list
-npx --yes github:nishadherath/CodingPlans#v0.6.0 doctor
+npx --allow-git=all --yes github:nishadherath/CodingPlans#v0.6.0 list
+npx --allow-git=all --yes github:nishadherath/CodingPlans#v0.6.0 doctor
 ```
 
 ## The installer
@@ -31,11 +31,12 @@ The installer copies `skill/harness-dispatch/` into the skill folder of each har
 
 | Way | Command |
 |---|---|
-| Without a clone | `npx --yes --package github:nishadherath/CodingPlans#v0.6.0 harness-dispatch-install` |
+| Without a clone | `npx --allow-git=all --yes --package github:nishadherath/CodingPlans#v0.6.0 harness-dispatch-install` |
 | In a clone | `node scripts/install-skill.mjs` |
 
 The examples below use the clone. Without a clone, put the first command in the place of `node scripts/install-skill.mjs`.
 `#v0.6.0` is a release tag. A newer tag installs a newer version. A tag older than `v0.6.0` has no `harness-dispatch-install`.
+npm 12 and later refuses a `github:` address unless you allow it. `--allow-git=all` does that for one command. Without it, npm stops with `EALLOWGIT`.
 This project is not on the npm registry. Always give the `github:` address.
 
 | Flag | Meaning |

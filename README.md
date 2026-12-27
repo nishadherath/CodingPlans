@@ -44,10 +44,11 @@ The default is a dry run: it prints each step and changes nothing. Add `--apply`
 **Without a clone.** This way needs `git`, `npm` and a release tag (`v0.6.0` or later):
 
 ```powershell
-npx --yes --package github:nishadherath/CodingPlans#v0.6.0 harness-dispatch-install
-npx --yes --package github:nishadherath/CodingPlans#v0.6.0 harness-dispatch-install --apply
+npx --allow-git=all --yes --package github:nishadherath/CodingPlans#v0.6.0 harness-dispatch-install
+npx --allow-git=all --yes --package github:nishadherath/CodingPlans#v0.6.0 harness-dispatch-install --apply
 ```
 
+`--allow-git=all` is for npm 12 and later, which refuses a `github:` address without it. The flag counts for that one command, and this package has no dependency.
 This project is not on the npm registry. Do not run `npx harness-dispatch`: npm then looks in the registry, and what it finds there is not from this project. Always give the `github:` address.
 
 **With a clone.** Use this way when you want to read the code first:
