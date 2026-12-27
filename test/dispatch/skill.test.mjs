@@ -23,8 +23,8 @@ test("SKILL.md tells the caller about the shell time limit, --out and the depth 
 	assert.match(skill, /--out <file>/);
 	// What survives a stop of `hd` (docs/safety.md): the text must not promise more.
 	assert.match(skill, /the target stops too, the work is lost/);
-	assert.match(skill, /after SIGKILL the target keeps running/);
-	assert.match(skill, /On Windows a helper process of the target can keep running/);
+	assert.match(skill, /After a hard kill, a second process of `hd` stops the target/);
+	assert.match(skill, /On Windows, some helpers of a Codex from npm can keep running/);
 	assert.match(skill, /stops an accidental dispatch loop/);
 	assert.match(skill, /Do not change it\./);
 	assert.doesNotMatch(skill, /cannot dispatch again/);
