@@ -13,7 +13,7 @@ import { join } from "node:path";
 
 import { TARGET_IDS } from "../../src/dispatch/harnesses/index.mjs";
 import { PROVED, proofFor, provedLine } from "../../src/dispatch/proved.mjs";
-import { changesBetween, judgeRead, judgeWrite, main, parseProveArgs, plannedRuns, snapshot, tableRow, worst } from "../../scripts/prove.mjs";
+import { changesBetween, hideIds, judgeRead, judgeWrite, main, parseProveArgs, plannedRuns, snapshot, tableRow, worst } from "../../scripts/prove.mjs";
 import { makeResult, repoRoot } from "./helpers.mjs";
 
 const isWindows = process.platform === "win32";
@@ -273,6 +273,22 @@ test("the snapshot sees a new, a changed and a deleted entry, also in a new fold
 		rmSync(join(root, "b"));
 		mkdirSync(join(root, "new", "empty"), { recursive: true });
 		assert.deepEqual(changesBetween(before, snapshot(root)).sort(), ["changed: a", "deleted: b", "new: new/", "new: new/empty/"]);
+	} finally {
+		box.cleanup();
+	}
+});
+
+test("a session id in a file name is not written", async () => {
+	const box = sandbox();
+	try {
+		const uuid = "01234567-89ab-cdef-0123-456789abcdef";
+		const fake = fakeClaude({ on: (kind, cwd) => void (kind === "read" && (writeFileSync(join(cwd, "session-1.json"), ""), writeFileSync(join(cwd, `${uuid}.json`), ""))) });
+		const out = join(box.dir, "result.json");
+		const { code, stdout, stderr } = await prove(box, [...LIVE, "--out", out], fake.exec);
+		assert.equal(code, 1);
+		assert.match(stderr, /new: work\/\[id\]\.json/);
+		for (const text of [stdout, stderr, readFileSync(out, "utf8")]) assert.ok(!text.includes("session-1") && !text.includes(uuid));
+		assert.equal(hideIds("a b", []), "a b");
 	} finally {
 		box.cleanup();
 	}

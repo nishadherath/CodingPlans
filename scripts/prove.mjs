@@ -206,6 +206,17 @@ export function worst(verdicts) {
 	return verdicts.length === 0 || verdicts.some((verdict) => verdict !== "pass") ? "no-proof" : "pass";
 }
 
+const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
+
+/**
+ * Take the session ids out of a text that this script writes.
+ * A hook of the user can put the id in a file name (seen on 2026-12-27, write run of
+ * Claude Code), and the result names each new file.
+ */
+export function hideIds(text, sessions = []) {
+	return [...sessions].reduce((rest, id) => rest.replaceAll(id, "[id]"), text).replace(UUID, "[id]");
+}
+
 const readOrNull = (path) => {
 	try {
 		return readFileSync(path, "utf8");
@@ -233,7 +244,7 @@ function emptyResult(adapter, options) {
 }
 
 /** All runs for one target. It fills `result` step by step, so an error keeps what is known. */
-async function proveTarget(adapter, result, options, deps, say, root) {
+async function proveTarget(adapter, result, options, deps, say, root, sessions) {
 	const { id, capabilities } = adapter;
 	const { model } = result;
 
@@ -288,6 +299,7 @@ async function proveTarget(adapter, result, options, deps, say, root) {
 		const envelope = await dispatch(validated.request, deps);
 		const changes = changesBetween(before, snapshot(base));
 		session = envelope.session_id ?? session;
+		if (session) sessions.add(session);
 
 		// Without a schema the target can put text around the object.
 		const answer = kind === "write" ? null : schema ? envelope.structured : parseJsonLoose(envelope.text) ?? null;
@@ -368,7 +380,8 @@ export async function main(argv, io = {}) {
 	const stdout = io.stdout ?? process.stdout;
 	const stderr = io.stderr ?? process.stderr;
 	const deps = { versionCache: new Map(), ...(io.deps ?? {}) };
-	const say = (line) => stderr.write(`${line}\n`);
+	const sessions = new Set();
+	const say = (line) => stderr.write(`${hideIds(line, sessions)}\n`);
 
 	let options;
 	try {
@@ -391,7 +404,7 @@ export async function main(argv, io = {}) {
 
 	const report = { schema: "harness-dispatch-prove/1", live: options.live, verdict: "no-proof", planned_runs: plannedCount, live_runs: 0, targets: planned };
 	const finish = () => {
-		const text = JSON.stringify(report, null, 2);
+		const text = hideIds(JSON.stringify(report, null, 2), sessions);
 		if (options.out) {
 			try {
 				writeFileSync(resolve(options.out), `${text}\n`);
@@ -399,7 +412,7 @@ export async function main(argv, io = {}) {
 				say(`prove: cannot write --out file: ${error.code ?? error.message}`);
 			}
 		}
-		stdout.write(`${JSON.stringify(report)}\n`);
+		stdout.write(`${hideIds(JSON.stringify(report), sessions)}\n`);
 		return EXIT[report.verdict];
 	};
 	if (!options.live) {
@@ -414,7 +427,7 @@ export async function main(argv, io = {}) {
 		const result = emptyResult(adapter, options);
 		report.targets.push(result);
 		try {
-			await proveTarget(adapter, result, options, deps, say, root);
+			await proveTarget(adapter, result, options, deps, say, root, sessions);
 		} catch (error) {
 			// A defect here must not hide a FAIL that a check found, or the other targets.
 			result.reason = `Error of this script: ${tailText(error?.message ?? error)}`;
