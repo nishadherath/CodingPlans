@@ -533,7 +533,8 @@ test("a PATH with several folders still resolves in order", async () => {
 test("a sign-in failure under --env names the option as a possible cause (finding F9)", async () => {
 	const box = sandbox();
 	try {
-		const exec = fakeExec(makeResult({ stdout: "9.9.9\n" }), makeResult({ code: 1, stdout: fixture("claude", "real-auth-expired.stdout.json") }));
+		const expired = makeResult({ code: 1, stdout: fixture("claude", "real-auth-expired.stdout.json") });
+		const exec = fakeExec((command, args) => (args[0] === "--version" ? makeResult({ stdout: "9.9.9\n" }) : expired));
 		const run = (envKeep) => dispatch(makeRequest({ to: "claude", cwd: box.dir, envKeep }), { env: box.env, exec, tmpRoot: box.tmpRoot, versionCache: new Map() });
 		const limited = await run([]);
 		assert.equal(limited.error.code, "not-authenticated");

@@ -88,6 +88,12 @@ function spawned(dir) {
 /** The watchdog is the only program with an input pipe and no output. */
 const watchdogs = (dir) => spawned(dir).filter(({ stdio }) => String(stdio) === "pipe,ignore,ignore");
 
+/**
+ * Wait until the caller has written the line of its watchdog. The helper can run before
+ * that line exists: a kill in between leaves a watchdog that works and that no test sees.
+ */
+const watchdogRuns = (dir) => until(() => watchdogs(dir).length > 0, "the watchdog starts");
+
 /** What `hd` told the watchdog. */
 const taskOf = ({ args }) => JSON.parse(args[2]);
 
@@ -151,6 +157,7 @@ test("a caller that is killed hard leaves no target, no helper and no watchdog",
 	const caller = startCaller(t, dir);
 	const pids = await helperRuns(dir);
 	assert.deepEqual(pids.map(alive), [true, true]);
+	await watchdogRuns(dir);
 
 	caller.child.kill("SIGKILL");
 	await caller.ended;
@@ -167,6 +174,7 @@ test("a hard kill of the process group of the caller leaves no target and no hel
 	const dir = sandbox(t);
 	const caller = startCaller(t, dir, { detached: true });
 	const pids = await helperRuns(dir);
+	await watchdogRuns(dir);
 	process.kill(-caller.child.pid, "SIGKILL");
 	await gone(pids, "the target and its helper");
 	await gone(watchdogs(dir).map(({ pid }) => pid), "the watchdog");
@@ -177,6 +185,7 @@ test("taskkill /T of the caller stops the target, its helper and the watchdog", 
 	const dir = sandbox(t);
 	const caller = startCaller(t, dir);
 	const pids = await helperRuns(dir);
+	await watchdogRuns(dir);
 	const [watchdog] = watchdogs(dir);
 	assert.equal(alive(watchdog.pid), true);
 	// Its exit code says nothing here: the caller can end by itself when its target is gone.
