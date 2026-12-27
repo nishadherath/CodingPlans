@@ -55,7 +55,7 @@ What access `read` means for each target:
 | Claude Code | No shell tools, no edit tools, no MCP servers, no user, project or local settings, no hooks from them. Managed settings still apply. Only the tools for file read, file search, web search, sub-agents and skills are on. |
 | Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and configured MCP servers are off. The built-in web tool is off. |
 | Antigravity | Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session. The web search stays available. The agent can read resources of your MCP servers. Do not use a folder that you do not trust as `--cwd`: Antigravity starts the MCP servers of the plugins in it. |
-| ZCode | Plan mode of the program, and no tools for shell, file writes, page fetches, sub-agents or other sessions. Each MCP call is refused, but your MCP servers start. The web search stays available. Do not use a folder that you do not trust as `--cwd`. |
+| ZCode | Plan mode of the program, and no tools for shell, file writes, page fetches, sub-agents or other sessions. Each MCP call is refused, but your MCP servers start. The web search stays available. ZCode loads the first `.env` file in `--cwd` or in a folder above it. Do not use a folder that you do not trust as `--cwd`, and no folder below one. |
 
 For all targets: do not put content from a source that you do not trust into a dispatch.
 
@@ -105,7 +105,7 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
   If it says `authenticated: false`, tell the operator. Do not try to sign in for them. If `proof.matches` is `false`, tell the operator before you rely on read access.
 - The variable `HARNESS_DISPATCH_DEPTH` stops an accidental dispatch loop. You write the command, so you could change it. Do not change it.
 - A harness whose shell needs an allow rule cannot run `hd` in headless mode without it. Antigravity needs
-  `command(node)` under `permissions.allow` in its settings. Without it the call is denied.
+  `command(node)` under `permissions.allow` in its settings. Without it the call is denied. The rule covers each Node program: only the operator decides to add it.
   Claude Code CLI needs an allow rule for the script path only (docs/install.md), not for all of `node`.
 - In Codex Desktop and CLI on Windows, qualify the launcher with the absolute skill path. The child CLI may need to write to its own home directory.
   If the sandbox blocks the launch or those writes, request approval for that exact `node .../scripts/hd.mjs` command.

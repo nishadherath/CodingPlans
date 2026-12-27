@@ -229,7 +229,8 @@ function powershellWay(text, root, started, env) {
 	const values = { root, from: started.from, to: started.to };
 	const program = text.replace(/\$\{(root|from|to)\}/g, (_, name) => String(Math.trunc(Number(values[name]))));
 	// A caller in PowerShell 7 passes its module path on. Windows PowerShell then loads the wrong `Add-Type`.
-	const clean = Object.fromEntries(Object.entries(env).filter(([name]) => name.toLowerCase() !== "psmodulepath"));
+	// `HD_ROOTS` and `HD_ROOT_END` name programs to stop. Only the watchdog sets them, after this function.
+	const clean = Object.fromEntries(Object.entries(env).filter(([name]) => !["PSMODULEPATH", "HD_ROOTS", "HD_ROOT_END"].includes(name.toUpperCase())));
 	const args = ["-NoProfile", "-NonInteractive", "-Command", program];
 	return { command: powershellPath(env), args, env: clean, detached: false, done: DONE };
 }

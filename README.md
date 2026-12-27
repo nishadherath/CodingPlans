@@ -158,12 +158,12 @@ Proof state on 2026-12-27 for the targets (Claude Code 2.1.354, Codex 0.179.0, A
 | Target | Google Antigravity | The same five items: proved. |
 | Target | ZCode | Dispatch, `--resume`, `--access write` and enforced read access: proved by live runs. No `--schema`, `--model` or `--effort`: it uses the default model of its own settings. Windows only. |
 | Caller | Claude Code desktop | Proved. |
-| Caller | Claude Code CLI | Proved. It needs the allow rule `Bash(node:*)`. |
-| Caller | Antigravity | Proved. It needs the allow rule `command(node)`. |
+| Caller | Claude Code CLI | Proved. It needs an allow rule for the path of the script ([docs/install.md](docs/install.md#the-allow-rule-for-claude-code-cli)). |
+| Caller | Antigravity | Proved. It needs the allow rule `command(node)`. This rule lets each Antigravity session run each Node program. A rule for the path of the script is safer, but its form is not tested. |
 | Caller | Codex (Desktop and CLI) | Works when a person approves the launcher. Codex asks for approval of the exact `node .../scripts/hd.mjs` command, because that command must run outside the Codex sandbox. The operator tested this by hand on 2026-11-20. A headless `codex exec` run has nobody to approve: there, `hd list` and `hd doctor` run, and Codex refuses `hd run`. |
 | Caller | ZCode, OpenCode, Cline, DeepSeek Harness | Not tested as callers. Each one lists the installed skill. All four read the shared folder `~/.agents/skills`, so they need no folder of their own. The record is in [docs/STATUS.md](docs/STATUS.md). |
 
-The installer has four skill folders. They serve seven harnesses ([docs/install.md](docs/install.md)). Each of them loads the skill, and each of the three targets answered a test dispatch through an installed copy. The record is in [docs/STATUS.md](docs/STATUS.md).
+The installer has four skill folders. They serve seven harnesses ([docs/install.md](docs/install.md)). Each of them loads the skill, and Claude Code, Codex and Antigravity answered a test dispatch through an installed copy. The record is in [docs/STATUS.md](docs/STATUS.md).
 
 ## Known limits
 
@@ -171,6 +171,7 @@ The installer has four skill folders. They serve seven harnesses ([docs/install.
 - Antigravity starts the MCP servers of a plugin in the working folder, also in a read run. Do not use a folder that you do not trust.
 - An Antigravity read run can read the resources of your MCP servers. No permission rule stops it.
 - ZCode with write access can write outside the working folder.
+- ZCode loads the first `.env` file in the working folder or in a folder above it, also in a read run and also with `--env base`. That file can change how ZCode works.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Live runs were made on Windows 11 only. The test suite passes on Linux and macOS too, with fake targets.
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service.

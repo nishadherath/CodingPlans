@@ -86,7 +86,9 @@ const adapter = {
 		if (request.resume) args.push("--conversation", request.resume);
 		if (request.schema) args.push("--json-schema", request.schema.path);
 		const message = { event: "user", message: { content: request.prompt } };
-		return { args, stdin: `${JSON.stringify(message)}\n`, tempFiles: [] };
+		// JSON leaves these three line ends raw. A reader that splits at each Unicode line end would see more than one message.
+		const line = JSON.stringify(message).replace(/[\u0085\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+		return { args, stdin: `${line}\n`, tempFiles: [] };
 	},
 
 	parseOutput(result, ctx) {
@@ -173,8 +175,8 @@ const adapter = {
  * A stream that stopped early has no result. Then no other event may take its place.
  */
 function resultObject(stdout) {
-	const event = parseJsonLines(stdout).findLast((line) => line.event === "result");
-	if (event) return event.result ?? null;
+	const events = parseJsonLines(stdout).filter((line) => line.event);
+	if (events.length > 0) return events.findLast((line) => line.event === "result")?.result ?? null;
 	const object = parseJsonLoose(stdout);
 	return object && !Array.isArray(object) && !object.event ? object : null;
 }

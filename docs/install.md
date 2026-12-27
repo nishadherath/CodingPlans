@@ -120,7 +120,7 @@ The skill is a Node script. The shell of the calling harness must be allowed to 
 
 | Caller | What it needs |
 |---|---|
-| Antigravity | The allow rule `command(node)` under `permissions.allow` in its settings. |
+| Antigravity | The allow rule `command(node)` under `permissions.allow` in its settings. This rule lets each Antigravity session run each Node program. A rule for the path of the script is safer, but its form is not tested. |
 | Claude Code CLI | An allow rule for the script path, not for all of `node`. See the next section. |
 | Claude Code desktop | Proved to run the script. |
 | Codex (Desktop and CLI) | No rule to add. The Codex sandbox on Windows can block the launcher, and it blocks the writes of the target CLI in its own home folder. Codex asks you to approve the exact `node <skill folder>/scripts/hd.mjs` command. Approve that command. The operator tested this by hand on 2026-11-20. In a headless `codex exec` run nobody can approve, and Codex refuses `hd run`. |

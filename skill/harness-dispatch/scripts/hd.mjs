@@ -1067,7 +1067,9 @@ const adapter = {
 		if (request.resume) args.push("--conversation", request.resume);
 		if (request.schema) args.push("--json-schema", request.schema.path);
 		const message = { event: "user", message: { content: request.prompt } };
-		return { args, stdin: `${JSON.stringify(message)}\n`, tempFiles: [] };
+		// JSON leaves these three line ends raw. A reader that splits at each Unicode line end would see more than one message.
+		const line = JSON.stringify(message).replace(/[\u0085\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+		return { args, stdin: `${line}\n`, tempFiles: [] };
 	},
 
 	parseOutput(result, ctx) {
@@ -1154,8 +1156,8 @@ const adapter = {
  * A stream that stopped early has no result. Then no other event may take its place.
  */
 function resultObject(stdout) {
-	const event = parseJsonLines(stdout).findLast((line) => line.event === "result");
-	if (event) return event.result ?? null;
+	const events = parseJsonLines(stdout).filter((line) => line.event);
+	if (events.length > 0) return events.findLast((line) => line.event === "result")?.result ?? null;
 	const object = parseJsonLoose(stdout);
 	return object && !Array.isArray(object) && !object.event ? object : null;
 }
@@ -1982,7 +1984,8 @@ function powershellWay(text, root, started, env) {
 	const values = { root, from: started.from, to: started.to };
 	const program = text.replace(/\$\{(root|from|to)\}/g, (_, name) => String(Math.trunc(Number(values[name]))));
 	// A caller in PowerShell 7 passes its module path on. Windows PowerShell then loads the wrong `Add-Type`.
-	const clean = Object.fromEntries(Object.entries(env).filter(([name]) => name.toLowerCase() !== "psmodulepath"));
+	// `HD_ROOTS` and `HD_ROOT_END` name programs to stop. Only the watchdog sets them, after this function.
+	const clean = Object.fromEntries(Object.entries(env).filter(([name]) => !["PSMODULEPATH", "HD_ROOTS", "HD_ROOT_END"].includes(name.toUpperCase())));
 	const args = ["-NoProfile", "-NonInteractive", "-Command", program];
 	return { command: powershellPath(env), args, env: clean, detached: false, done: DONE };
 }
@@ -2648,8 +2651,6 @@ function execute(command, args = [], options = {}) {
  *
  * Only the entry point of `hd` calls this function. An import must not change
  * the signals of a host program, and the handlers go away when `task` ends.
- * The legacy CLI does not call it: its children stay in its own group, so
- * Ctrl-C reaches them.
  *
  * The order on a signal:
  *   1. Send SIGKILL to each tree, at once. The sender can send SIGKILL to this
@@ -3197,6 +3198,9 @@ async function dispatch(request, overrides = {}) {
 	return envelope;
 }
 
+/** Why: with a limited environment, a missing key looks the same as a missing sign-in. */
+const ENV_SIGN_IN_HINT = "This call used --env: a sign-in that comes from a variable needs its name in --env.";
+
 /** The flow of `dispatch`. It notes in `run` whether the target ran, and its log folder. */
 async function runTask(request, deps, run) {
 	const startedAt = deps.now();
@@ -3305,6 +3309,9 @@ async function runTask(request, deps, run) {
 			return fail("bad-output", `The output of ${adapter.name} could not be read: ${error.message}`, after);
 		}
 
+		const failed = parsed.ok === true ? null : { code: parsed.error?.code ?? "target-error", message: parsed.error?.message ?? "The target failed." };
+		if (failed?.code === "not-authenticated" && request.envKeep) failed.message += ` ${ENV_SIGN_IN_HINT}`;
+
 		const cut = truncateText(parsed.text, request.maxChars);
 		return buildEnvelope({
 			...base,
@@ -3317,7 +3324,7 @@ async function runTask(request, deps, run) {
 			cost_usd: parsed.cost_usd,
 			denied_actions: parsed.denied_actions,
 			helper_may_run: helperMayRun,
-			error: parsed.ok === true ? null : { code: parsed.error?.code ?? "target-error", message: parsed.error?.message ?? "The target failed." },
+			error: failed,
 			...after,
 		});
 	} catch (error) {
@@ -3393,7 +3400,7 @@ async function doctor(selection, overrides = {}, { envKeep = null } = {}) {
 		else if (adapter.authCheck) {
 			const result = await deps.exec(found.command, [...found.prefixArgs, ...adapter.authCheck.args], { timeoutMs: 20_000, killTree: true });
 			check.authenticated = result.spawnError || result.timedOut ? null : adapter.authCheck.parse(result);
-			if (check.authenticated === false) check.notes.push(`${adapter.name} is not signed in. Sign in to it in a terminal.${envKeep ? " This check used --env: a sign-in that comes from a variable needs its name in --env." : ""}`);
+			if (check.authenticated === false) check.notes.push(`${adapter.name} is not signed in. Sign in to it in a terminal.${envKeep ? ` ${ENV_SIGN_IN_HINT}` : ""}`);
 		} else {
 			check.notes.push("This target has no sign-in status command. Authentication is unknown.");
 		}
@@ -3525,7 +3532,8 @@ function parseArgs(argv) {
 			token = token.slice(0, equals);
 		}
 		if (!COMMAND_FLAGS[command].includes(token)) {
-			throw new UsageError(token.startsWith("-") ? `Unknown flag "${token}" for \`hd ${command}\`.` : `Unexpected argument "${token}".`);
+			// The text of a stray argument can be a secret (`--env base NAME=value`), so it is not repeated.
+			throw new UsageError(token.startsWith("-") ? `Unknown flag "${token}" for \`hd ${command}\`.` : `Unexpected argument at position ${i + 2} of the command. Each value needs its flag before it, and a list has commas and no spaces.`);
 		}
 		if (value === undefined) {
 			if (i + 1 >= rest.length) throw new UsageError(`The flag ${token} needs a value.`);

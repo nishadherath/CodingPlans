@@ -249,6 +249,18 @@ test("antigravity real output: the result event of a stream, with a schema and r
 	assert.equal(parsed.session_id, "00000000-0000-4000-8000-000000000001");
 });
 
+test("antigravity: no character of a prompt ends the message line, for any reader (finding F11)", () => {
+	const prompt = "a\u0085b\u2028c\u2029d\ne";
+	const { stdin } = antigravity.buildInvocation(makeRequest({ to: "antigravity", prompt }), makeCtx());
+	assert.equal(stdin.trimEnd().split(/[\n\r\u0085\u2028\u2029]/).length, 1);
+	assert.equal(JSON.parse(stdin).message.content, prompt);
+});
+
+test("antigravity: a plain object beside events is not the answer (finding F11)", () => {
+	const stdout = `${JSON.stringify({ event: "step" })}\n${JSON.stringify({ status: "SUCCESS", response: "from a tool" })}\n`;
+	assert.equal(antigravity.parseOutput(makeResult({ stdout })).error.code, "bad-output");
+});
+
 test("antigravity: a stream with no result event is bad-output, and a step is not the answer", () => {
 	const cut = fixture("antigravity", "real-stream-read-schema.stdout.jsonl").split("\n").filter((line) => !line.includes('"event":"result"')).join("\n");
 	assert.equal(antigravity.parseOutput(makeResult({ stdout: cut })).error.code, "bad-output");

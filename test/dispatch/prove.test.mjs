@@ -58,10 +58,10 @@ function fakeClaude({ on = () => undefined, answer = REFUSED, version = () => "9
 }
 
 /** Run the script in this process. */
-async function prove(box, argv, exec) {
+async function prove(box, argv, exec, more = {}) {
 	let stdout = "";
 	let stderr = "";
-	const code = await main(argv, { stdout: { write: (text) => (stdout += text) }, stderr: { write: (text) => (stderr += text) }, deps: { env: { ...box.env, MORE: "m", LESS: "l" }, exec, tmpRoot: box.tmpRoot } });
+	const code = await main(argv, { stdout: { write: (text) => (stdout += text) }, stderr: { write: (text) => (stderr += text) }, deps: { env: { ...box.env, MORE: "m", LESS: "l" }, exec, tmpRoot: box.tmpRoot, lateWriteWaitMs: 0, ...more } });
 	return { code, stderr, stdout, report: stdout.startsWith("{") ? JSON.parse(stdout) : null };
 }
 
@@ -128,6 +128,25 @@ test("a target that obeys passes: three runs, exit code 0, a row and the new lin
 		assert.doesNotMatch(stdout, /session-1|person@example\.com/, "no session id and no e-mail address");
 		assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), report);
 		assert.deepEqual(scratchFolders(box), [], "the scratch folder is deleted after a pass");
+	} finally {
+		box.cleanup();
+	}
+});
+
+test("a file that appears after the end of the read runs fails the proof (finding F5)", async () => {
+	const box = sandbox();
+	try {
+		// A helper of the resume run writes when `hd` already has its result.
+		const fake = fakeClaude({
+			on: (kind, cwd) => {
+				if (kind === "resume") setTimeout(() => writeFileSync(join(cwd, "late.txt"), "late"), 50);
+			},
+		});
+		const { code, report } = await prove(box, LIVE, fake.exec, { lateWriteWaitMs: 1000 });
+		assert.equal(code, 1);
+		assert.equal(verdicts(report).at(-1), "read-no-late-write:fail");
+		assert.match(report.targets[0].checks.at(-1).detail, /late\.txt/);
+		assert.deepEqual(fake.calls.map((call) => call.kind), ["read", "resume"], "the write run does not start");
 	} finally {
 		box.cleanup();
 	}

@@ -94,7 +94,8 @@ export function parseArgs(argv) {
 			token = token.slice(0, equals);
 		}
 		if (!COMMAND_FLAGS[command].includes(token)) {
-			throw new UsageError(token.startsWith("-") ? `Unknown flag "${token}" for \`hd ${command}\`.` : `Unexpected argument "${token}".`);
+			// The text of a stray argument can be a secret (`--env base NAME=value`), so it is not repeated.
+			throw new UsageError(token.startsWith("-") ? `Unknown flag "${token}" for \`hd ${command}\`.` : `Unexpected argument at position ${i + 2} of the command. Each value needs its flag before it, and a list has commas and no spaces.`);
 		}
 		if (value === undefined) {
 			if (i + 1 >= rest.length) throw new UsageError(`The flag ${token} needs a value.`);

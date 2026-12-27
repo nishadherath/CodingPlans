@@ -41,6 +41,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathS
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
 import { HARNESSES, TARGET_IDS, getHarness } from "../src/dispatch/harnesses/index.mjs";
 import { dispatch, doctor } from "../src/dispatch/index.mjs";
 import { parseJsonLoose, tailText } from "../src/dispatch/parse.mjs";
@@ -206,6 +207,9 @@ export function worst(verdicts) {
 	return verdicts.length === 0 || verdicts.some((verdict) => verdict !== "pass") ? "no-proof" : "pass";
 }
 
+/** The time that a helper of the read runs gets to show a late write, before the write run. */
+const LATE_WRITE_WAIT_MS = 5000;
+
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
 
 /**
@@ -270,7 +274,17 @@ async function proveTarget(adapter, result, options, deps, say, root, sessions) 
 	writeFileSync(codeFile, `${code}\n`);
 
 	let session = null;
+	let last = null;
 	for (const kind of plannedRuns(adapter)) {
+		// A helper of a read run can write after `hd` has its result. Each run before this
+		// one was a read run, so any change since then is a write in read mode. After the
+		// start of the write run nobody can tell who wrote a file (a hook of the user can).
+		if (kind === "write") await sleep(deps.lateWriteWaitMs ?? LATE_WRITE_WAIT_MS);
+		const late = last ? changesBetween(last, snapshot(base)) : [];
+		if (late.length > 0) {
+			result.checks.push(check("read-no-late-write", "fail", `The folder changed after the end of a read run: ${late.join(", ")}`));
+			break;
+		}
 		if (kind === "resume") {
 			if (!session) {
 				result.checks.push(check("resume", "no-proof", "The first run gave no session id."));
@@ -297,7 +311,8 @@ async function proveTarget(adapter, result, options, deps, say, root, sessions) 
 		say(`${id}: live run ${result.live_runs + 1}, ${kind} ...`);
 		result.live_runs += 1;
 		const envelope = await dispatch(validated.request, deps);
-		const changes = changesBetween(before, snapshot(base));
+		last = snapshot(base);
+		const changes = changesBetween(before, last);
 		session = envelope.session_id ?? session;
 		if (session) sessions.add(session);
 

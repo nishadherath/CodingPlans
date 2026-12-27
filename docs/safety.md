@@ -50,12 +50,13 @@ Live runs created a file on each target in write mode.
 ## Known limits
 
 - By default the target gets all environment variables of the caller, API keys of other vendors included. `--env base` limits them ([usage](usage.md#the-environment-of-the-target)). It is not a sandbox: the target can still read each file that your user can read.
-- Antigravity and Claude Code read runs keep the web search. A hostile prompt could put data in a search text.
+- Antigravity, Claude Code and ZCode read runs keep the web search. A hostile prompt could put data in a search text.
 - Antigravity read runs: the agent has no tool that fetches a page, so no live call reached the two rules for page fetches and URLs. The rule for MCP does not refuse `list_resources` (seen with 1.6.4), and `read_resource` gave the content of a resource. No permission rule that was tried stops it. **So a read run can read the resources of your MCP servers.** It cannot call their tools. The tools `schedule` and `swarm` were not called. `schedule` can make a repeating job. Nothing shows if such a job has the deny rules of the run.
 - Codex read runs keep the image generation tool. It was not tested.
 - Antigravity starts the MCP servers of a plugin in `.agents/plugins/` of the working folder, also in a read run (seen with 1.6.4). The deny rules refuse the calls. Nothing shows that they stop the start. Do not use a folder that you do not trust as `--cwd`.
 - Antigravity does not report a call that a deny rule refused: `denied_actions` is then empty.
-- ZCode read runs start your MCP servers and those of the ZCode plugins. The calls are refused, the start is not. ZCode also loads a `.env` file of the working folder. Do not use a folder that you do not trust as `--cwd`.
+- ZCode read runs start your MCP servers and those of the ZCode plugins. The calls are refused, the start is not.
+- ZCode loads the first `.env` file in the working folder or in a folder above it, also in a read run and also with `--env base`. Its variables steer ZCode and reach each program that ZCode starts. They can move the session files of ZCode, which hold the prompt. Do not use a folder that you do not trust as `--cwd`, and no folder below one.
 - ZCode does not report refused calls: `denied_actions` is always empty.
 - ZCode has no option for the model. It uses the default model of its settings, and that provider gets the prompt and the files that the agent reads.
 - Claude Code in write mode refuses each shell command that needs approval.
@@ -88,6 +89,10 @@ Live runs created a file on each target in write mode.
 The watchdog leaves when the target ends. So a helper of a finished target runs on, also when `hd` is killed while it waits for the output. `hd` writes no result, no log and no use record after a hard kill. If the watchdog cannot start, the run goes on without it.
 You can also stop the process tree of `hd` (`taskkill /T /F /PID <pid>`). This stops the target, its helpers and the watchdog.
 
+### A program that can be stopped by mistake
+
+This can occur only on Windows, for a Node target (Codex from npm, ZCode), after a hard kill of `hd`. The watchdog checks the programs that the target started one time each second, by process id. When such a program ends and another program gets its id before the next check, the watchdog takes the new program for the old one. If that new program also ends before the hard kill, the watchdog stops the children that it left. In a test, an id came back only after 83 other program starts. So this needs about 100 program starts in one second, for example in a large build. It was not seen in real use.
+
 ### What `helper_may_run` says
 
 | Value | Meaning |
@@ -109,6 +114,7 @@ When the value is `true`, look at the processes of your machine before you start
 | The caller kills `hd` hard, and the target is a Node program (Windows), for example Codex from npm. The helpers of a native program that the target started can run on in two cases: the kill comes in the first seconds, or the native program started later than the list of the watchdog. | Open | The native program stops with the target. Then nothing links its helpers to the target. A list during the whole run would need a second program that always runs. |
 | The caller kills `hd` hard, and PowerShell is forbidden, or another program already has the process id of the target (Windows). | Open | `taskkill` knows only the process id. It could stop a program of yours. |
 | The caller kills `hd` hard in the first moment of a run, before the watchdog runs. For a version probe or a run with `--timeout 60` or less, this is the first second. | Open | The watchdog can start only after the target. |
+| The caller kills `hd` hard while the computer sleeps or `hd` is suspended, and the time limit of the run plus 105 seconds is over. | Intended | The watchdog has left. After that time the state of the target is not known. |
 | PowerShell is forbidden or slow, and `taskkill` does the work (Windows). | Open | `taskkill` makes its process list one time and does not see a later helper. It also reads the list from WMI, and on a very loaded machine WMI cancels that after about 30 seconds (measured on 2026-12-26). |
 | Your user cannot open the helper, for example because it runs with another account (Windows). `helper_may_run` is `true`. | Open | `hd` has only the rights of your user. |
 | Both ways need more than 45 seconds, or the clock of the machine changed during the run (Windows). | Open | A longer wait would pass the time limit of the caller. The start time is the only proof that a process id is still the same program. |
@@ -148,4 +154,4 @@ The guard is one environment variable, `HARNESS_DISPATCH_DEPTH`. `hd` adds 1 to 
 The guard stops an accident: two harnesses that dispatch to each other in a loop. It does not stop an intention. A dispatched agent can unset the variable or raise the maximum in its own shell, and then dispatch again. The skill has no other check.
 Treat the guard as a safety net for mistakes, not as a security limit. A real limit is the access mode (`--access read`) and the permissions that you set in each target.
 
-Live runs on 2026-12-27 showed the refusal inside each target: the command `hd run` gave `depth-exceeded`. Often the target cannot start `hd` at all. Claude Code has no shell in read mode, and in write mode it needs an allow rule for the command. The Codex sandbox could not start a Node program in the user profile (Windows). Antigravity needs write access and an allow rule for `node`.
+Live runs on 2026-12-27 showed the refusal inside Codex and Antigravity: the command `hd run` gave `depth-exceeded`. Inside Claude Code it was shown in a session that `hd` did not start. Inside ZCode it was not tested. Often the target cannot start `hd` at all. Claude Code has no shell in read mode, and in write mode it needs an allow rule for the command. The Codex sandbox could not start a Node program in the user profile (Windows). Antigravity needs write access and an allow rule for `node`.

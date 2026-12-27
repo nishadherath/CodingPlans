@@ -458,8 +458,6 @@ export function execute(command, args = [], options = {}) {
  *
  * Only the entry point of `hd` calls this function. An import must not change
  * the signals of a host program, and the handlers go away when `task` ends.
- * The legacy CLI does not call it: its children stay in its own group, so
- * Ctrl-C reaches them.
  *
  * The order on a signal:
  *   1. Send SIGKILL to each tree, at once. The sender can send SIGKILL to this

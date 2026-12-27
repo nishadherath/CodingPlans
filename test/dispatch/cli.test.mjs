@@ -239,3 +239,8 @@ test("the script ends when its result is written, also when something keeps the 
 	assert.equal(filler.length, 1_000_000, "all output is written before the end");
 	assert.equal(JSON.parse(line).error.code, "usage");
 });
+
+test("a stray argument is not repeated: it can be a secret (finding F6)", () => {
+	const argv = ["run", "--to", "claude", "--env", "base", "MY_TOKEN=secret-value"];
+	assert.throws(() => parseArgs(argv), (error) => /Unexpected argument at position 6/.test(error.message) && !/MY_TOKEN|secret-value/.test(error.message));
+});

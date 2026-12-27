@@ -110,6 +110,9 @@ export async function dispatch(request, overrides = {}) {
 	return envelope;
 }
 
+/** Why: with a limited environment, a missing key looks the same as a missing sign-in. */
+const ENV_SIGN_IN_HINT = "This call used --env: a sign-in that comes from a variable needs its name in --env.";
+
 /** The flow of `dispatch`. It notes in `run` whether the target ran, and its log folder. */
 async function runTask(request, deps, run) {
 	const startedAt = deps.now();
@@ -218,6 +221,9 @@ async function runTask(request, deps, run) {
 			return fail("bad-output", `The output of ${adapter.name} could not be read: ${error.message}`, after);
 		}
 
+		const failed = parsed.ok === true ? null : { code: parsed.error?.code ?? "target-error", message: parsed.error?.message ?? "The target failed." };
+		if (failed?.code === "not-authenticated" && request.envKeep) failed.message += ` ${ENV_SIGN_IN_HINT}`;
+
 		const cut = truncateText(parsed.text, request.maxChars);
 		return buildEnvelope({
 			...base,
@@ -230,7 +236,7 @@ async function runTask(request, deps, run) {
 			cost_usd: parsed.cost_usd,
 			denied_actions: parsed.denied_actions,
 			helper_may_run: helperMayRun,
-			error: parsed.ok === true ? null : { code: parsed.error?.code ?? "target-error", message: parsed.error?.message ?? "The target failed." },
+			error: failed,
 			...after,
 		});
 	} catch (error) {
@@ -306,7 +312,7 @@ export async function doctor(selection, overrides = {}, { envKeep = null } = {})
 		else if (adapter.authCheck) {
 			const result = await deps.exec(found.command, [...found.prefixArgs, ...adapter.authCheck.args], { timeoutMs: 20_000, killTree: true });
 			check.authenticated = result.spawnError || result.timedOut ? null : adapter.authCheck.parse(result);
-			if (check.authenticated === false) check.notes.push(`${adapter.name} is not signed in. Sign in to it in a terminal.${envKeep ? " This check used --env: a sign-in that comes from a variable needs its name in --env." : ""}`);
+			if (check.authenticated === false) check.notes.push(`${adapter.name} is not signed in. Sign in to it in a terminal.${envKeep ? ` ${ENV_SIGN_IN_HINT}` : ""}`);
 		} else {
 			check.notes.push("This target has no sign-in status command. Authentication is unknown.");
 		}

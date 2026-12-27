@@ -680,3 +680,8 @@ test("taskkillPath falls back to C:\\Windows when SystemRoot and windir are miss
 	assert.doesNotMatch(taskkillPath({}), /^C:Windows/);
 	assert.equal(taskkillPath({ SystemRoot: "D:\\Win" }), join("D:\\Win", "System32", "taskkill.exe"));
 });
+
+test("the stop program does not take the names of its roots from the caller (finding F10)", () => {
+	const { env } = snapshotStop(1234, { from: 1, to: 2 }, { hd_roots: "1:2:3", HD_ROOT_END: "4", PSModulePath: "x", KEEP: "y" });
+	assert.deepEqual(env, { KEEP: "y" });
+});

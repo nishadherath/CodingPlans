@@ -284,7 +284,7 @@ Output: one JSON object with `conversation_id`, `status`, `response`, `error`, `
 
 Denied actions. In headless mode `agy` cannot ask for a permission. It denies the tool call, prints `denied_actions`, and a line on `stderr` that names the missing permission. The run can still have `status` `SUCCESS` and an empty `response`. When `response` is empty and `denied_actions` is not empty, `hd` reports `ok` false, `error.code` `permission-denied` (exit 1), and a message that names the denied actions and says that the operator can add an allow rule under `permissions.allow` in the `agy` settings. The message does not repeat the bypass flag that the `stderr` text suggests. `denied_actions` of the envelope holds one string for each record, such as `"command: Bash"`.
 
-A caller that runs `hd` itself under `agy` needs an allow rule for `node` (`command(node)`), or the shell call is denied.
+A caller that runs `hd` itself under `agy` needs an allow rule for `node` (`command(node)`), or the shell call is denied. That rule lets each Antigravity session run each Node program.
 
 Live checks (2026-11-20): `-p <prompt>`, `--conversation`, `--json-schema` (fills `structured_output`) and `--mode accept-edits` (writes a file) all work.
 
@@ -381,6 +381,6 @@ Done means: `npm test` passes, `npm run build:dist` leaves no difference in the 
 ## 13. Not verified, and gates
 
 1. The JSON field names of `claude` and `codex` output in sections 7.1 and 7.2 were confirmed by live runs (2026-11-20 and 2026-12-26). The real fixtures in `test/fixtures/claude/` and `test/fixtures/codex/` (`real-*`) are the proof. A new version of a target can change them: a live probe uses model quota, so the operator must approve it.
-2. Read access was tested live for all three targets (section 7). Claude Code: the old mapping was disproved and replaced (7.1). Codex: the sandbox plus `approval_policy="never"` holds for files and shell; the features and servers switched off in a read run remove computer-use, connected apps and MCP tools; the built-in web tool is off (7.2). For `agy`, `--mode plan` alone was shown NOT to enforce read access (section 7.3); `--mode plan` plus session deny rules for commands, file writes, MCP tools and URLs is the mapping (`--sandbox` was shown not to enforce it).
+2. Read access was tested live for all four targets (section 7). Claude Code: the old mapping was disproved and replaced (7.1). Codex: the sandbox plus `approval_policy="never"` holds for files and shell; the features and servers switched off in a read run remove computer-use, connected apps and MCP tools; the built-in web tool is off (7.2). For `agy`, `--mode plan` alone was shown NOT to enforce read access (section 7.3); `--mode plan` plus session deny rules for commands, file writes, MCP tools and URLs is the mapping (`--sandbox` was shown not to enforce it).
 3. `hd doctor` authentication checks for `agy`: no status command is known. Report `unknown` if there is none.
 4. Gates for every session: a live dispatch, an installer run with `--apply`, `git push`, a release, and a message to an external party.

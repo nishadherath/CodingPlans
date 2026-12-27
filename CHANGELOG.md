@@ -15,7 +15,7 @@ Back to the [README](README.md).
 - New: `node scripts/prove.mjs` repeats the live proofs of the access modes. It is off by default. It judges the files and not the words of the agent. A usage limit or a timeout is "no proof".
 - New: `hd doctor` has the field `proof`, and a note when the installed version of a target is not the proved one. The exit code does not change. It is an addition: a reader that rejects unknown fields fails.
 - New: `--env base[,NAME...]` for `run` and `doctor` limits the environment of the target (finding F7). The default does not change.
-- The depth guard was shown live from inside each target (finding F6).
+- The depth guard was shown live from inside Codex, Antigravity and Claude Code (finding F6). For Claude Code, `hd` did not start the session.
 - The access modes were proved again on 2026-12-27 with the script: Claude Code 2.1.354, Codex 0.179.0, Antigravity 1.6.4.
 
 ## 0.5.0 (2026-12-27)

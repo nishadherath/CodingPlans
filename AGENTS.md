@@ -96,6 +96,6 @@ When the operator must decide, give: the decision, the options, the advantages a
 - Runtime: Node 22 or later, ESM, no runtime dependencies. Keep it that way unless the operator approves a change.
 - Commands: `npm run test:quiet` (unit tests, free, no model call; use it in a work session, it prints little), `npm test` (the same tests with the full report), `node --test <file>` (one test file), `npm run check:bundles`, `npm run build:dist` (regenerates the skill bundle), `npm run hd -- list` (the dispatch CLI), `node scripts/prove.mjs` (shows the plan of the live proofs; `--live` needs approval).
 - `skill/harness-dispatch/scripts/hd.mjs` is committed and generated. Do not edit it by hand. Rebuild it when `src/` changes.
-- Text files use LF (`.gitattributes`). `.claude/settings.json` holds `ask` rules for the gates of section 6 and a hook that changes CRLF to LF after an edit. The rules are a safety net, not a boundary: a script or another path form passes them.
+- Text files use LF (`.gitattributes`). `.claude/settings.json` holds `ask` rules for most gates of section 6 (not yet for `prove.mjs --live` and `harness-dispatch-install`) and a hook that changes CRLF to LF after an edit. The rules are a safety net, not a boundary: a script or another path form passes them.
 - The operator's machine is Windows 11 with PowerShell. Node child processes cannot start `.cmd` shims by bare name. Resolve an absolute path first.
 - The output of a sign-in check of a target can contain an account email. Do not paste it into chat, a commit or an issue.

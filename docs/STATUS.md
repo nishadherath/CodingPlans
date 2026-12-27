@@ -72,8 +72,8 @@ Callers:
 | Caller | State |
 |---|---|
 | Claude Code desktop | Proved. All hub dispatches came from it. |
-| Claude Code CLI | Proved. It needs an allow rule for `node`. |
-| Antigravity | Proved. It needs the allow rule `command(node)`. |
+| Claude Code CLI | Proved. It needs an allow rule for the path of the script. |
+| Antigravity | Proved. It needs the allow rule `command(node)`, which covers each Node program. |
 | Codex Desktop and CLI | Works when a person approves the launcher command. The operator tested this by hand. |
 | Codex, headless `codex exec` | `hd list` and `hd doctor` run. Codex refused `hd run`, because nobody could approve it (hub test). |
 | ZCode, OpenCode, Cline, DeepSeek Harness | Not tested as callers. The install record shows if each one loads the skill. |
@@ -106,7 +106,6 @@ Release 0.6.0 closed the earlier list. The table below the open items says how e
 | Antigravity settings of the operator: the broad rules `command(node)` and `command(regex:node .*)` are there. A rule for the path of the installed script is safer. | The operator: it changes permission settings |
 | GitHub private vulnerability reporting is off. `SECURITY.md` names it as the way to report. | The operator: a setting of the repository |
 | `ask` rules in `.claude/settings.json` for `prove.mjs --live` and `harness-dispatch-install`. The rules for the legacy tool have no use now. | The operator: it changes permission rules |
-| Decision G: switch off the connectors that no stage uses, for this folder | The operator: `/mcp` in the app. Measure with `/context` before and after. |
 
 | Closed item | How |
 |---|---|
@@ -120,6 +119,7 @@ Release 0.6.0 closed the earlier list. The table below the open items says how e
 | Stage P5 | ZCode is a target. Cline is not (operator). OpenCode has no headless command on this machine. `--env` limits the environment. Antigravity takes the prompt on stdin. A job mode is not planned: `--out` with a background shell does the same, and a job mode changes principle 1 of the contract. Warm sessions are not planned. |
 | Antigravity and MCP resources | Tested: a read run can read them, and no rule stops it. A documented limit. |
 | Windows: helpers of a native target when a caller stops `hd` | Corrected with a watchdog process. The cases that stay are in [safety.md](safety.md#helpers-that-can-stay). |
+| Decision G: switch off the connectors that no stage uses, for this folder | Decided. It is an action of the operator in the app (`/mcp`), not work of this project. |
 | Prompt audit findings A6, A8, A9, A10 | Decided by the operator on 2026-12-26 |
 
 ## Gates that always need the operator
