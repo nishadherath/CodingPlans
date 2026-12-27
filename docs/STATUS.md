@@ -1,6 +1,6 @@
 # Live status
 
-Last update: 2026-12-27, for release 0.5.0 (the test gaps and known limits of 0.4.1), by the maintainer session (`claude-opus-5-6`). The update before this one was the same day (the Linux run of 0.4.1).
+Last update: 2026-12-27, for release 0.6.0 (the open work of this file), by the maintainer session (`claude-opus-5-6`).
 
 The hub session updates this file at each handoff and at each gate. Section 6 of `AGENTS.md` gives the rules.
 
@@ -12,13 +12,13 @@ Start with the [README](../README.md). The specification is [design/harness-disp
 
 ## Current state
 
-- **Release:** `0.5.0` on `main`, tag `v0.5.0` (2026-12-27). The tags `v0.4.1`, `v0.4.0`, `v0.3.1` and `v0.3.0` are the releases before it. Tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit are new. **Versions up to 0.4.1 have a security fault with Antigravity 1.6.4: a read run can write files.**
-- **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The repository is version 0.5.0. The four installed copies are version 0.5.0 too.
-- **Work in progress:** release 0.6.0 ([plan](dispatch/2026-12-27-open-work.plan.json), [handoff](handoffs/2026-12-27-open-work.md)).
+- **Release:** `0.6.0` on `main`, tag `v0.6.0` (2026-12-27). The tags `v0.5.0`, `v0.4.1`, `v0.4.0`, `v0.3.1` and `v0.3.0` are the releases before it. Tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit are new. **Versions up to 0.4.1 have a security fault with Antigravity 1.6.4: a read run can write files.**
+- **Skill:** built, reviewed, documented, and proved by live runs on four targets: Claude Code, Codex, Antigravity and ZCode. All seven harnesses load it. The install record below names the version of the installed copies.
+- **Work in progress:** none. Release 0.6.0 is done ([plan](dispatch/2026-12-27-open-work.plan.json), [handoff](handoffs/2026-12-27-open-work.md), [acceptance](dispatch/2026-12-27-acceptance-open-work.md)).
 - **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. The stages are closed (see "Open work").
 - **Optimization plan:** [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) names the skills that lower the cost of the work, gives a model and effort policy, and proposes the stages O0 to O6. The operator approved its stages on 2026-12-26. Results: [analysis/2026-12-26-o-stage-results.md](analysis/2026-12-26-o-stage-results.md) (baseline, prompt audit, listing cost, model and effort table). The acceptance review is [dispatch/2026-12-26-acceptance.md](dispatch/2026-12-26-acceptance.md).
-- **Targets on 2026-12-27:** Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.6.4. These are the versions of the proof.
-- **Tests:** 321 tests. Windows 11: 304 pass, 0 fail, 17 skipped. Linux (Kali in WSL2) and macOS (GitHub machines, Apple silicon and Intel): 294 pass, 0 fail, 27 skipped on each. Node 22, commit `f2d7105`. Eight skips are the opt-in live tests of the legacy tool. The others need the other system. The workflow `.github/workflows/test.yml` runs the tests at each push to `main` and at each pull request. `npm run test:quiet` prints about 300 bytes for a passing run.
+- **Targets on 2026-12-27:** Claude Code 2.1.354, Codex 0.179.0, Antigravity 1.6.4 and ZCode 0.18.4. These are the versions of the proof.
+- **Tests:** 378 tests. Windows 11 and Windows on GitHub: 368 pass, 0 fail, 10 skipped. Linux (Kali in WSL2, GitHub) and macOS (GitHub machines, Apple silicon and Intel): 345 pass, 0 fail, 33 skipped on each. Node 22, commit `61a8073`. The skipped tests need the other system. The workflow `.github/workflows/test.yml` runs the tests at each push to `main` and at each pull request. `npm run test:quiet` prints about 300 bytes for a passing run.
 
 ## Install record
 
@@ -55,6 +55,10 @@ This project added no allow rule for `node` to any harness. On 2026-12-27 the An
 ## Proof state
 
 All live runs were on Windows 11. The first five rows were proved again on 2026-12-27 with 22 runs on Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.6.4: [handoffs/2026-12-27-live-proofs.md](handoffs/2026-12-27-live-proofs.md). The first proof was on 2026-11-20: [handoffs/2026-11-20-h3-live-verification.md](handoffs/2026-11-20-h3-live-verification.md). The last row is from 2026-11-20 and 2026-11-21.
+
+Release 0.6.0 used 30 live runs. The last five used the final build with the watchdog: `prove.mjs` for Antigravity (3 runs), and one read run each for Codex and ZCode. All passed ([record](handoffs/2026-12-27-prove.md#live-runs-with-the-final-build)). Claude Code passed `prove.mjs` on the same day, before the watchdog was joined. It has had no live run with the final build.
+
+ZCode is not in the table. For it, dispatch, `--resume`, `--access write` and enforced read access are proved ([record](handoffs/2026-12-27-zcode-and-antigravity.md)). It has no `--schema`.
 
 | Item | Claude Code | Codex | Antigravity |
 |---|---|---|---|
@@ -93,6 +97,7 @@ The user document for these limits is [safety.md](safety.md).
 - The default installer run skips the shared folder when `~/.agents` does not exist. The skip line names the command that installs there.
 - The public repository was replaced on 2026-11-21 by a new one that holds only the clean history. A clone from before that day holds the old data and cannot merge with the new history. See [handoffs/2026-11-21-h7-public-repository-check.md](handoffs/2026-11-21-h7-public-repository-check.md).
 - The live proofs are for the target versions of 2026-12-27. `hd doctor` says when the installed version is another one. `scripts/prove.mjs` repeats the proof for file writes.
+- Two rare cases of the watchdog on Windows stay by decision: a program that gets the process id of a listed child within one second ([safety.md](safety.md#a-program-that-can-be-stopped-by-mistake)), and a busy machine that makes `helper_may_run` `true` without need.
 - ZCode: no option for the model, the prompt is on the command line, write access can write outside the working folder, and refused calls are not reported.
 - Four small limits from the acceptance of 0.5.0 stay by decision ([report](dispatch/2026-12-27-acceptance-limits.md)). F13: a target that ends by itself during the stop is a `timeout`, and the message says that the log can have the answer. F14: Codex cannot switch off an MCP server with a dot in its name, so the read run does not start. F15: a local and a domain account with one name share a log folder name. F17 (POSIX): a stop signal in the wait for output can reach a new owner of the process group id, after all ids were used one time.
 
@@ -102,6 +107,7 @@ Release 0.6.0 closed the earlier list. The table below the open items says how e
 
 | Open item | Needs |
 |---|---|
+| One live run of Claude Code with the final build of 0.6.0 (`prove.mjs --live --to claude`, 3 runs) | The operator: approval of the runs |
 | Live proofs on macOS and Linux | A machine with a signed-in account for each target. `scripts/prove.mjs` makes the runs. |
 | Antigravity settings of the operator: the broad rules `command(node)` and `command(regex:node .*)` are there. A rule for the path of the installed script is safer. | The operator: it changes permission settings |
 | GitHub private vulnerability reporting is off. `SECURITY.md` names it as the way to report. | The operator: a setting of the repository |
@@ -148,6 +154,7 @@ A live dispatch or live test, an installer run with `--apply`, a run of `prove.m
 | Release 0.4.0, 2026-12-26 | Stage P1 and `cache_write_tokens` by the dispatch plan (pieces Q1 source, Q2 skill and installer, Q3 acceptance by Opus 5.6 at `high`). Probe retry and the state `slow`, logs in a folder for each user with a cleanup, `usage.cache_write_tokens`, `install-skill.mjs --check`, a version test, honest depth-guard text, stale statements corrected. The acceptance found that the log cleanup used another folder than the writer (fixed, with a test). The operator also removed the UI/UX sentence of `AGENTS.md`. | [dispatch/2026-12-26-p1-f2.plan.json](dispatch/2026-12-26-p1-f2.plan.json), [handoffs/2026-12-26-p1-f2.md](handoffs/2026-12-26-p1-f2.md), [CHANGELOG.md](../CHANGELOG.md) |
 | Release 0.4.1, 2026-12-26 | The seven open items of 0.4.0 by the dispatch plan (S1 `doctor`, logs, `--check` and tests; S2 the process stop, POSIX signals and the race; S3 acceptance by `claude-fable-5-2` at `xhigh`). One live run proved the cost cap after file changes. D6 and D7 are corrected and proved on Linux. The race hid a product fault: `hd` could end before `taskkill`. A second fault was found after the acceptance: `taskkill` can fail on a very loaded machine, so a second way to stop the tree was added and reviewed by `claude-fable-5-2`. | [dispatch/2026-12-26-open-items.plan.json](dispatch/2026-12-26-open-items.plan.json), [handoffs/2026-12-26-open-items.md](handoffs/2026-12-26-open-items.md), [CHANGELOG.md](../CHANGELOG.md) |
 | Release 0.5.0, 2026-12-27 | The test gaps and known limits of 0.4.1 by the dispatch plan (P1 the stop on Windows and `helper_may_run`; P2 log folder names, installer, GitHub workflow; P3 live proofs and the read mappings; P4 acceptance by `claude-fable-5-2` at `high`). P3 found the security fault of 0.4.1 with Antigravity 1.6.4. The acceptance gave 17 findings (0 high, 2 medium, 15 low): 13 are corrected, and F13, F14, F15 and F17 stay as limits with a message, a check or a text. It also reviewed the three parts of the old review gap. 22 live runs in total. The last six were made with the final build, one of them with the installed copy, and prove all three targets. macOS passes for the first time. |
+| Release 0.6.0, 2026-12-27 | The open work by the dispatch plan (W the watchdog; C `prove.mjs`, `proof` and `--env`; Z the target ZCode and the Antigravity prompt on stdin; L the move of the legacy tool and the documents for other people; A acceptance by `claude-fable-5-2` at `xhigh`). The acceptance gave 13 findings (0 high, 3 medium, 10 low). Corrected: F2, F3, F5 to F11 and F13. F1 is closed for Codex, Antigravity and ZCode. F4 stays as a documented limit. F12 is with the operator. | [acceptance](dispatch/2026-12-27-acceptance-open-work.md) |
 
 ## Measured cost
 
@@ -164,5 +171,7 @@ API list price, `session-dispatch` price table `2026-11-20`, measured with `sess
 | Hub, to this update | `claude-fable-5-2` | 289 | 64.02 |
 
 Total: 85.96 USD. The hub is 74 percent. Desktop control used 32 hub calls and about 5.8 USD. The wait for the operator's approval of the live checks was longer than the cache lifetime of 1 hour, so the hub wrote its whole context to the cache again one time (about 3 USD). Every live run and every outward step (install, merge, push) had to be in the hub session, and that session has the largest context. A new project must start a new hub session after the design stage to lower this share.
+
+Release 0.6.0, same method, the price table in force on 2026-12-27: L `claude-sonnet-5-6` 3.75 USD (67 calls), C `claude-opus-5-6` 5.03 (33), Z `claude-opus-5-6` 10.09 (84), W `claude-opus-5-6` 10.44 (84), A `claude-fable-5-2` 28.87 (167). Total of the five pieces: 58.17 USD. The hub session is not in this figure. The acceptance is half of it.
 
 The dispatched test tasks used the quota of the target plans. Claude Code reported 0.0065 USD for its test task.
