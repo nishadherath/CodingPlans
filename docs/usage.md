@@ -27,7 +27,7 @@ npx --allow-git=all --yes github:nishadherath/CodingPlans#v0.6.0 <command> ...  
 | `hd doctor [--to <id>] [--env <value>]` | Installed, startable, signed in, version proved. | No |
 | `hd models --to <id>` | Model ids. Only Antigravity can list them. For the others the result says so. | No |
 | `hd help` | Print the help. | No |
-| `hd --version` | Print the version (`0.5.0`). | No |
+| `hd --version` | Print the version (`0.6.0`). | No |
 | `hd usage` | Totals of past runs, by target and model. See [the use record](#the-use-record). | No |
 
 Target ids: `claude`, `codex`, `antigravity`, `zcode`.
@@ -63,7 +63,7 @@ A flag can be given one time only. `--flag=value` is accepted.
 
 Your shell tool stops a command at its own limit. In Claude Code the default is 120 seconds and the maximum is 600. The default `--timeout` of `hd` is 600 seconds, so no shell limit is above it. Use one of these: raise the shell limit and use `--timeout 540` or less, or run `hd` in the background.
 Also use `--out <file>`, so that a long run leaves its result on disk. Note that `hd` writes that file at the end of the run.
-If the caller stops `hd`, the target stops too, but the work is lost and the plan quota is used. On POSIX this is true for SIGTERM, SIGINT and SIGHUP. SIGKILL cannot be handled: the target then keeps running. On Windows a helper process of the target (for example a shell command) can keep running. The details are in [safety](safety.md#when-hd-stops-before-the-target).
+If the caller stops `hd`, the target stops too, but the work is lost and the plan quota is used. This is also true for a hard kill (SIGKILL, or a stop on Windows): a small second process of `hd` then stops the target and its helpers. On Windows, some helpers of a Node target (for example Codex from npm) can keep running, above all after a kill in the first seconds. The details are in [safety](safety.md#when-hd-stops-before-the-target).
 `hd doctor` probes the targets in parallel. With a slow first start on a loaded machine it can need more than 200 seconds. Give it a shell limit of 240 seconds.
 After a timeout, `hd` needs about 3 seconds to stop the target, and at most about 48 seconds on a very loaded machine. When the target ends but a helper holds its output, `hd` waits for 5 to 30 seconds more. Before the target starts, `hd` can need 10 seconds, and more on a loaded machine: a Codex read run asks for the version and the server list. `--timeout` does not count that time. So use `--timeout 500` with a shell limit of 600 seconds.
 

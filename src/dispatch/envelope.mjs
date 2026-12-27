@@ -7,7 +7,7 @@
 import { redact } from "./parse.mjs";
 
 export const SCHEMA = "harness-dispatch/1";
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 
 /** Process exit code for each `error.code`. */
 const EXIT_CODES = {

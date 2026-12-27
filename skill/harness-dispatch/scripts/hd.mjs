@@ -4,7 +4,7 @@
 import { realpathSync as __realpath } from "node:fs";
 import { fileURLToPath as __fileURLToPath } from "node:url";
 import * as __imp_0_node_path from "node:path";
-const { resolve, delimiter, isAbsolute, join, dirname } = __imp_0_node_path;
+const { resolve, delimiter, isAbsolute, join, dirname, basename } = __imp_0_node_path;
 import * as __imp_1_node_fs from "node:fs";
 const { accessSync, constants, statSync, existsSync, readFileSync, readdirSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, rmdirSync, unlinkSync, appendFileSync, rmSync, writeFileSync } = __imp_1_node_fs;
 import * as __imp_2_node_os from "node:os";
@@ -26,6 +26,7 @@ let __ns_src_dispatch_harnesses_codex_mjs;
 let __ns_src_dispatch_harnesses_zcode_mjs;
 let __ns_src_dispatch_harnesses_index_mjs;
 let __ns_src_util_windows_tree_mjs;
+let __ns_src_util_watchdog_mjs;
 let __ns_src_util_exec_mjs;
 let __ns_src_dispatch_logs_mjs;
 let __ns_src_dispatch_proved_mjs;
@@ -208,7 +209,7 @@ __ns_src_dispatch_envelope_mjs = (() => {
 const { redact } = __ns_src_dispatch_parse_mjs;
 
 const SCHEMA = "harness-dispatch/1";
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 
 /** Process exit code for each `error.code`. */
 const EXIT_CODES = {
@@ -1799,6 +1800,22 @@ const FOREIGN_ID = 3;
 /** Exit code: after all rounds, processes of the tree still run. */
 const STILL_THERE = 4;
 
+/** What both programs need. The root must have started between `$from` and `$to`. */
+const PRELUDE = `$ErrorActionPreference = 'Stop'
+$root = ${"$"}{root}
+$from = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{from}).UtcDateTime.AddSeconds(-1)
+$to = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{to}).UtcDateTime.AddSeconds(1)
+Add-Type -Namespace Hd -Name Snapshot -MemberDefinition '${SNAPSHOT}'
+function Open-Held($id) {
+	try { $process = [Diagnostics.Process]::GetProcessById($id); if ($null -ne $process.Handle -and $null -ne $process.StartTime) { return $process } } catch { }
+}
+function Get-Start($process) { return $process.StartTime.ToUniversalTime() }
+function Test-There($id) {
+	try { $null = [Diagnostics.Process]::GetProcessById($id); return $true } catch { return $false }
+}
+$first = Open-Held $root
+if ($first -and ((Get-Start $first) -lt $from -or (Get-Start $first) -gt $to)) { exit ${FOREIGN_ID} }`;
+
 /**
  * The PowerShell program. Exit code DONE: a snapshot shows no process of the tree.
  * Exit code 1 is an error of PowerShell itself, for example a policy.
@@ -1810,6 +1827,11 @@ const STILL_THERE = 4;
  *     of a parent that is gone, so an old program can point to an id that a new
  *     process of the tree has now. When the root is already gone, its children must
  *     have started before the program saw that. Later, the id can have a new owner.
+ *     The watchdog starts this program some time after the end of the root. It gives
+ *     the time of that end in HD_ROOT_END (milliseconds), and the earlier time counts.
+ *     It can also give more roots in HD_ROOTS (see `nativeChildren`), each with its
+ *     exact start and its latest possible end. A root whose id has a new owner now is
+ *     left out: nobody knows then whose child a process is.
  *   - A process can end between the snapshot and the open, and its id can get a new
  *     owner. So a second snapshot, after the open, must not show another parent.
  *   - The program holds a handle of each process from the check to its own end.
@@ -1825,30 +1847,38 @@ const STILL_THERE = 4;
  * ends just now is in the list and cannot be opened. PowerShell gives `$null`, and no
  * error, for the handle of such a process. So `Open-Held` compares with `$null`.
  */
-const PROGRAM = `$ErrorActionPreference = 'Stop'
-$root = ${"$"}{root}
-$from = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{from}).UtcDateTime.AddSeconds(-1)
-$to = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{to}).UtcDateTime.AddSeconds(1)
-Add-Type -Namespace Hd -Name Snapshot -MemberDefinition '${SNAPSHOT}'
-function Open-Held($id) {
-	try { $process = [Diagnostics.Process]::GetProcessById($id); if ($null -ne $process.Handle -and $null -ne $process.StartTime) { return $process } } catch { }
-}
-function Get-Start($process) { return $process.StartTime.ToUniversalTime() }
+const PROGRAM = `${PRELUDE}
 $held = @{}
 $start = @{ $root = $from }
 $rootEnd = [DateTime]::MaxValue
 $blockedRounds = 0
-$first = Open-Held $root
 if ($first) {
-	if ((Get-Start $first) -lt $from -or (Get-Start $first) -gt $to) { exit ${FOREIGN_ID} }
 	$held[$root] = $first
 	$start[$root] = Get-Start $first
 } else {
 	Start-Sleep -Milliseconds 100
-	$there = $true
-	try { $null = [Diagnostics.Process]::GetProcessById($root) } catch { $there = $false }
-	if ($there) { exit ${FOREIGN_ID} }
+	if (Test-There $root) { exit ${FOREIGN_ID} }
 	$rootEnd = [DateTime]::UtcNow
+	if ($env:HD_ROOT_END) {
+		$given = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$env:HD_ROOT_END).UtcDateTime
+		if ($given -lt $rootEnd) { $rootEnd = $given }
+	}
+}
+$ends = @{ $root = $rootEnd }
+foreach ($entry in @("$env:HD_ROOTS".Split(';') | Where-Object { $_ })) {
+	$id, $ticks, $end = $entry.Split(':')
+	$id = [int]$id
+	$began = [DateTime]::new([long]$ticks, 'Utc')
+	$process = Open-Held $id
+	if ($process) {
+		if ((Get-Start $process) -ne $began) { continue }
+		$held[$id] = $process
+	} else {
+		Start-Sleep -Milliseconds 100
+		if (Test-There $id) { continue }
+		$ends[$id] = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$end).UtcDateTime
+	}
+	$start[$id] = $began
 }
 for ($round = 0; $round -lt 50; $round++) {
 	$pairs = [Hd.Snapshot]::Pairs()
@@ -1863,7 +1893,7 @@ for ($round = 0; $round -lt 50; $round++) {
 			$process = Open-Held $id
 			if (-not $process) { $blocked++; continue }
 			$began = Get-Start $process
-			if ($began -lt $start[$parent] -or ($parent -eq $root -and $began -gt $rootEnd)) { continue }
+			if ($began -lt $start[$parent] -or ($ends.ContainsKey($parent) -and $began -gt $ends[$parent])) { continue }
 			$opened[$id] = @($process, $parent, $began)
 		}
 		if ($opened.Count -eq 0) { continue }
@@ -1888,6 +1918,42 @@ for ($round = 0; $round -lt 50; $round++) {
 }
 exit ${STILL_THERE}`;
 
+/** Seconds between two looks of the list program while the target has no native child. */
+const LIST_WAITS = [5, 20];
+
+/**
+ * The PowerShell program that lists the native children of a Node target. It prints one
+ * line for each, `<id> <start in ticks>`, and stops nothing.
+ *
+ * It looks again only while there is no such child. `conhost` is the console that Windows
+ * itself starts beside a program. A child that is Node also ends its own children.
+ * The program holds the target and each child, and a second snapshot must show the same
+ * parent, for the reasons above.
+ */
+const LIST_PROGRAM = `${PRELUDE}
+$waits = @(${LIST_WAITS})
+for ($try = 0; $first; $try++) {
+	$found = @{}
+	$pairs = [Hd.Snapshot]::Pairs()
+	for ($i = 0; $i -lt $pairs.Length; $i += 2) {
+		if ($pairs[$i + 1] -ne $root) { continue }
+		$process = Open-Held $pairs[$i]
+		if ($process -and 'node', 'conhost' -notcontains $process.ProcessName -and (Get-Start $process) -ge (Get-Start $first)) { $found[$pairs[$i]] = $process }
+	}
+	$lines = ''
+	if ($found.Count) {
+		$pairs = [Hd.Snapshot]::Pairs()
+		for ($i = 0; $i -lt $pairs.Length; $i += 2) {
+			$id = $pairs[$i]
+			if ($found.ContainsKey($id) -and $pairs[$i + 1] -eq $root) { $lines += "$id $((Get-Start $found[$id]).Ticks)\`n" }
+		}
+	}
+	if ($lines) { [Console]::Out.Write($lines); break }
+	if ($try -ge $waits.Count -or $first.HasExited) { break }
+	Start-Sleep -Seconds $waits[$try]
+}
+exit ${DONE}`;
+
 /**
  * The command that stops the tree of `root`.
  *
@@ -1897,14 +1963,226 @@ exit ${STILL_THERE}`;
  *   How to start it, and the exit code that means success.
  */
 function snapshotStop(root, started, env = process.env) {
+	return powershellWay(PROGRAM, root, started, env);
+}
+
+/**
+ * The command that lists the native children of `root`, a Node program.
+ *
+ * Why: Node puts its children in a job, so they end with it. The helpers of a native
+ * child do not. When both programs are gone, no living process leads to these helpers.
+ * The list keeps the missing link. The parameters and the result are those of
+ * `snapshotStop`.
+ */
+function nativeChildren(root, started, env = process.env) {
+	return powershellWay(LIST_PROGRAM, root, started, env);
+}
+
+function powershellWay(text, root, started, env) {
 	const values = { root, from: started.from, to: started.to };
-	const program = PROGRAM.replace(/\$\{(root|from|to)\}/g, (_, name) => String(Math.trunc(Number(values[name]))));
+	const program = text.replace(/\$\{(root|from|to)\}/g, (_, name) => String(Math.trunc(Number(values[name]))));
 	// A caller in PowerShell 7 passes its module path on. Windows PowerShell then loads the wrong `Add-Type`.
 	const clean = Object.fromEntries(Object.entries(env).filter(([name]) => name.toLowerCase() !== "psmodulepath"));
 	const args = ["-NoProfile", "-NonInteractive", "-Command", program];
 	return { command: powershellPath(env), args, env: clean, detached: false, done: DONE };
 }
-return { powershellPath, FOREIGN_ID, STILL_THERE, snapshotStop };
+return { powershellPath, FOREIGN_ID, STILL_THERE, snapshotStop, nativeChildren };
+})();
+
+// ======================================================================
+// src/util/watchdog.mjs
+__ns_src_util_watchdog_mjs = (() => {
+// A small process that stops the tree of a target when `hd` is killed hard.
+//
+// Why: a hard kill (TerminateProcess, SIGKILL) runs no code in `hd`. On POSIX the
+// target leads its own process group and runs on. On Windows the job of Node stops
+// the direct child, but not the helpers of a native program. They use quota and
+// write files, and nobody reads the result. A job object would need native code.
+//
+// How: the watchdog holds one end of a pipe, and only `hd` holds the other end. The
+// system closes that end when `hd` ends, in every way that a process can end. A
+// goodbye in the pipe before that says that there is nothing to stop.
+//
+// The watchdog never changes a result: when it cannot start, the run goes on
+// without it.
+
+
+
+
+const { nativeChildren, snapshotStop } = __ns_src_util_windows_tree_mjs;
+
+/** The longest work of the stop program. No caller waits for it, so it can be longer than the limit of `killTree`. */
+const STOP_LIMIT_MS = 120_000;
+
+/**
+ * The time from the start of a Node target to the list of its native children. The npm
+ * launcher of Codex starts its program within 1 to 2 seconds. PowerShell needs about one
+ * more second before it looks, and the program looks again when no child is there.
+ */
+const LIST_AFTER_MS = 2000;
+
+/** The time between two looks at the listed children. */
+const LOOK_MS = 1000;
+
+/** `setTimeout` runs at once with a larger number. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * The program of the watchdog. It is sent as text to `node -e`, because the skill is
+ * one file and has no second script. So it uses only its two parameters.
+ *
+ * The messages in the pipe, one for each line:
+ *   ended <ms>  The target ended at this time. Its process id can be of another program now.
+ *   bye         There is nothing to stop.
+ */
+function watch(load, { group, stop, list, lifeMs, stopMs, listAfterMs, lookMs }) {
+	const { spawn } = load("node:child_process");
+	let text = "";
+	let closed = false;
+
+	// The native children of a Node target, for the time when both are gone (windows-tree.mjs).
+	const children = [];
+	let lister;
+	let listTimer;
+	// A child can end during the run, and its id can get a new owner. So its latest possible
+	// end is the last time at which it was seen. The check opens the process and costs nothing.
+	const look = () => {
+		for (const child of children) {
+			if (child.gone) continue;
+			const now = Date.now();
+			try {
+				process.kill(child.id, 0);
+				child.seen = now;
+			} catch (error) {
+				if (error.code === "ESRCH") child.gone = true;
+			}
+		}
+	};
+	const makeList = () => {
+		let lines = "";
+		lister = spawn(list.command, list.args, { stdio: ["ignore", "pipe", "ignore"], windowsHide: true, timeout: stopMs });
+		lister.on("error", () => {});
+		lister.stdout.setEncoding("utf8");
+		lister.stdout.on("data", (part) => {
+			lines += part;
+			const complete = lines.split("\n");
+			lines = complete.pop();
+			for (const line of complete) {
+				const [id, start] = line.split(" ");
+				children.push({ id: Number(id), start });
+			}
+			look();
+		});
+		setInterval(look, lookMs);
+	};
+	if (list) listTimer = setTimeout(makeList, listAfterMs);
+
+	// The pipe closes with `hd`. This limit is for a pipe that stays open in a way that
+	// nobody foresaw. Then the state of the target is not known, so nothing is stopped.
+	const life = setTimeout(() => process.exit(), lifeMs);
+
+	const onClose = () => {
+		if (closed) return;
+		closed = true;
+		clearTimeout(life);
+		clearTimeout(listTimer);
+		lister?.kill();
+		const now = Date.now();
+		if (group) {
+			try {
+				process.kill(-group, "SIGKILL");
+			} catch {
+				// The group is empty.
+			}
+			process.exit();
+		}
+		const ended = /^ended (\d+)$/m.exec(text);
+		// A child that lived at the last look ended with `hd`, or it still runs.
+		const roots = children.filter(({ seen }) => seen).map(({ id, start, seen, gone }) => `${id}:${start}:${gone ? seen : now}`);
+		const env = { ...process.env, HD_ROOT_END: String(ended ? Math.min(now, Number(ended[1])) : now), HD_ROOTS: roots.join(";") };
+		const program = spawn(stop.command, stop.args, { env, stdio: "ignore", windowsHide: true, timeout: stopMs });
+		program.on("error", () => process.exit());
+		program.on("close", () => process.exit());
+	};
+
+	process.stdin.setEncoding("utf8");
+	process.stdin.on("data", (part) => {
+		text += part;
+		if (/^bye$/m.test(text)) process.exit();
+	});
+	process.stdin.on("end", onClose);
+	process.stdin.on("error", onClose);
+}
+
+/** True for the program that `hd` uses for an npm launcher (`process.execPath`) and for each other `node`. */
+function isNode(command) {
+	return command === process.execPath || basename(command).toLowerCase().replace(/\.exe$/, "") === "node";
+}
+
+/** The watchdog that could not start. */
+const NONE = { ended() {}, leave() {} };
+
+/**
+ * Start the watchdog of one target.
+ *
+ * On POSIX it sends SIGKILL to the process group of the target. The system does not use
+ * the id of a group again while the group has a member.
+ * On Windows it runs the snapshot program (windows-tree.mjs) and never taskkill: `hd`
+ * is gone, so nothing holds the process id of the target, and taskkill knows only the id.
+ * When the target is a Node program (an npm launcher, or a target in JavaScript), it also
+ * lists the native children of the target one time, some seconds after the start.
+ *
+ * @param {import("node:child_process").ChildProcess} child  The target, just started.
+ * @param {object} options
+ * @param {string} options.command  The program of the target.
+ * @param {{ from: number, to: number }} options.started  The time before and after its start.
+ * @param {number} options.lifeMs  After this time the watchdog leaves and stops nothing.
+ * @param {Function} [options.snapshot]  A test replaces the two programs of Windows.
+ * @param {Function} [options.children]
+ * @returns {{ ended: (at: number) => void, leave: () => void }}
+ *   `ended` reports the end of the target while its helpers can still need a stop.
+ *   `leave` sends the goodbye.
+ */
+function startWatchdog(child, { command: target, started, lifeMs, snapshot = snapshotStop, children = nativeChildren, platform = process.platform }) {
+	try {
+		const task = { lifeMs: Math.min(lifeMs, MAX_TIMER_MS), stopMs: STOP_LIMIT_MS, listAfterMs: LIST_AFTER_MS, lookMs: LOOK_MS };
+		let env = process.env;
+		if (platform === "win32") {
+			const way = snapshot(child.pid, started);
+			env = way.env;
+			task.stop = { command: way.command, args: way.args };
+			if (isNode(target)) {
+				const { command, args } = children(child.pid, started);
+				task.list = { command, args };
+			}
+		} else task.group = child.pid;
+		const watchdog = spawn(process.execPath, ["-e", `(${watch})(require, JSON.parse(process.argv[1]))`, JSON.stringify(task)], {
+			// Detached: not in the job of `hd` (Windows), and not in its session and group (POSIX).
+			detached: true,
+			// No output: a caller waits until each holder of the output of `hd` has ended.
+			stdio: ["pipe", "ignore", "ignore"],
+			windowsHide: true,
+			// Windows does not delete a folder that is the working directory of a process.
+			cwd: dirname(process.execPath),
+			// The options of the user are for the programs of the user, for example `--inspect-brk`.
+			env: Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== "NODE_OPTIONS")),
+		});
+		const pipe = watchdog.stdin;
+		watchdog.on("error", () => {});
+		pipe.on("error", () => {});
+		// Neither the watchdog nor the pipe keeps `hd` alive.
+		watchdog.unref();
+		pipe.unref();
+		return {
+			ended: (at) => pipe.write(`ended ${at}\n`),
+			// The system keeps the text for the watchdog when `hd` ends at once after the write.
+			leave: () => pipe.write("bye\n", () => pipe.destroy()),
+		};
+	} catch {
+		return NONE;
+	}
+}
+return { startWatchdog };
 })();
 
 // ======================================================================
@@ -1912,7 +2190,7 @@ return { powershellPath, FOREIGN_ID, STILL_THERE, snapshotStop };
 __ns_src_util_exec_mjs = (() => {
 // Child-process helpers.
 //
-// Three rules learned the hard way while bringing these providers up on Windows:
+// Three rules, learned the hard way on Windows:
 //
 //  1. Never spawn a bare command name. Bun-compiled hosts (Cline ships one)
 //     spawn via libuv's uv_spawn, which does NOT apply Windows PATHEXT
@@ -1927,11 +2205,13 @@ __ns_src_util_exec_mjs = (() => {
 //     helpers (npm launchers, shells, language servers). Killing only the
 //     direct child leaves them running and they keep the output pipes open.
 //     `killTree` and `execute` implement this rule for the dispatch engine.
-//     The same rule applies when a signal stops the caller: `withStopSignals`.
+//     The same rule applies when a signal stops the caller: `withStopSignals`,
+//     and when a hard kill stops it: watchdog.mjs.
 
 
 
 
+const { startWatchdog } = __ns_src_util_watchdog_mjs;
 const { FOREIGN_ID, STILL_THERE, snapshotStop } = __ns_src_util_windows_tree_mjs;
 
 /**
@@ -1966,6 +2246,18 @@ const OUTPUT_WAIT_MS = 5000;
 const OUTPUT_LIMIT_MS = 30_000;
 
 /**
+ * A probe (`--version`, a list call) has a limit of 60 seconds or less, and it usually
+ * ends in less than a second. Such a call gets its watchdog after this time, so most
+ * probes need none. A call with a longer limit is a run and gets it at once: a target
+ * can start helpers in its first second.
+ */
+const PROBE_LIMIT_MS = 60_000;
+const PROBE_ALONE_MS = 1000;
+
+/** The watchdog leaves this long after the last moment at which `execute` can need it. */
+const WATCHDOG_MARGIN_MS = 60_000;
+
+/**
  * The signals that a caller, a terminal or a service manager sends to end a
  * program, with their POSIX numbers. The numbers are not read from `node:os`:
  * the bundle has one scope for built-in modules, and `constants` of `node:fs`
@@ -1982,18 +2274,6 @@ const running = new Set();
 
 /** True after a stop signal. Then `execute` starts no new child. */
 let stopping = false;
-
-class ExecError extends Error {
-	constructor(message, { code, stdout = "", stderr = "", timedOut = false, command = "" } = {}) {
-		super(message);
-		this.name = "ExecError";
-		this.code = code;
-		this.stdout = stdout;
-		this.stderr = stderr;
-		this.timedOut = timedOut;
-		this.command = command;
-	}
-}
 
 /** Absolute path of taskkill.exe. The fallback needs "\\": "C:\W" is "C:W" in JS. */
 function taskkillPath(env = process.env) {
@@ -2186,6 +2466,10 @@ function stopWindowsTree(child, { env, started, snapshot, taskkill, aloneMs, lim
  * after a timeout was not confirmed. False is not a proof that none runs: a
  * process that left the tree and holds no output is not visible.
  *
+ * With `killTree`, a small process watches this one (watchdog.mjs). When this process
+ * is killed hard, it stops the tree of the child. It leaves when the child has ended:
+ * a helper that runs on after a finished task is left alone, as above.
+ *
  * After a stop signal (see `withStopSignals`) no child starts: the result then
  * has a `spawnError` with the code ECANCELED.
  *
@@ -2223,12 +2507,22 @@ function execute(command, args = [], options = {}) {
 		let silence;
 		let outputLimit;
 		let killed = null;
+		let watchdog = null;
+		let watchdogTimer;
 		/** The end of the child itself: { code, signal }. Its output can still be open. */
 		let ended = null;
+
+		/** From here on, a hard end of this process needs no stop of the tree. */
+		const dismissWatchdog = () => {
+			clearTimeout(watchdogTimer);
+			watchdog?.leave();
+			watchdog = null;
+		};
 
 		const finish = (code, signal, spawnError = null) => {
 			if (settled) return;
 			settled = true;
+			dismissWatchdog();
 			clearTimeout(timer);
 			clearTimeout(grace);
 			clearTimeout(silence);
@@ -2252,12 +2546,14 @@ function execute(command, args = [], options = {}) {
 			if (killed) return;
 			clearTimeout(silence);
 			clearTimeout(outputLimit);
+			clearTimeout(watchdogTimer);
 			if (tree) killed = killTree(child, { group, started });
 			else {
 				child.kill("SIGKILL");
 				killed = Promise.resolve(false);
 			}
 			killed.then((confirmed) => {
+				dismissWatchdog();
 				if (settled) return;
 				helperMayRun = !confirmed;
 				// A grandchild that survives can keep the pipes open. Do not wait for it.
@@ -2286,6 +2582,13 @@ function execute(command, args = [], options = {}) {
 		}
 		started.to = Date.now();
 		running.add(stop);
+		if (tree && child.pid) {
+			const watchTree = () => {
+				watchdog = startWatchdog(child, { command, started, lifeMs: timeoutMs + KILL_LIMIT_MS + WATCHDOG_MARGIN_MS });
+			};
+			if (timeoutMs > PROBE_LIMIT_MS) watchTree();
+			else watchdogTimer = setTimeout(watchTree, PROBE_ALONE_MS);
+		}
 
 		timer = setTimeout(() => {
 			timedOut = true;
@@ -2305,7 +2608,12 @@ function execute(command, args = [], options = {}) {
 
 		child.on("exit", (code, signal) => {
 			ended = { code, signal };
-			if (killed) return;
+			if (killed) {
+				// The stop still works on the helpers. The id of the child is free from now on.
+				watchdog?.ended(Date.now());
+				return;
+			}
+			dismissWatchdog();
 			// The task is finished. A late timeout would hide its result.
 			clearTimeout(timer);
 			outputLimit = setTimeout(leaveOutput, outputLimitMs);
@@ -2354,8 +2662,8 @@ function execute(command, args = [], options = {}) {
  * wait for stdin for ever. A second signal changes nothing: the trees are
  * stopped, and the end has a time limit. (`timeout` sends its signal twice.)
  *
- * SIGKILL cannot be handled. Windows needs no handler here: it has no such
- * signals between processes, and a job object stops the direct child. `nohup`
+ * SIGKILL cannot be handled: the watchdog of `execute` stops the trees then. Windows
+ * needs no handler here: it has no such signals between processes. `nohup`
  * does not protect `hd`: Node sets each ignored signal back at its start.
  *
  * @template T
@@ -2392,110 +2700,7 @@ async function withStopSignals(task) {
 		removeHandlers();
 	}
 }
-
-/**
- * Run a command and buffer its output. Rejects on spawn failure, timeout and
- * (by default) a non-zero exit. The legacy `coding-plans` code uses this.
- *
- * A finished command whose helper holds the output gives its real result (see
- * `execute`). Up to version 0.4.1 it was a timeout.
- *
- * @param {string}   command      Absolute path, or a bare name when you have
- *                                 already proven it spawns.
- * @param {string[]} args
- * @param {object}   [options]
- * @param {string}   [options.cwd]
- * @param {object}   [options.env]   Replaces process.env when provided.
- * @param {number}   [options.timeoutMs=120000]
- * @param {boolean}  [options.input]  Written to stdin then closed. Required by
- *                                    both CLIs, which read a prompt from stdin.
- * @param {boolean}  [options.rejectOnNonZero=true]
- * @param {boolean}  [options.killTree=false]  See `execute`.
- */
-async function run(command, args = [], options = {}) {
-	const { rejectOnNonZero = true, ...rest } = options;
-	const result = await execute(command, args, rest);
-	const { stdout, stderr } = result;
-
-	if (result.spawnError) {
-		throw new ExecError(`Failed to spawn ${command}: ${result.spawnError.message}`, {
-			code: result.spawnError.code,
-			stderr,
-			command,
-		});
-	}
-	if (result.timedOut) {
-		throw new ExecError(`Timed out after ${rest.timeoutMs ?? 120_000}ms: ${command}`, {
-			stdout,
-			stderr,
-			timedOut: true,
-			command,
-		});
-	}
-	if (result.code !== 0 && rejectOnNonZero) {
-		throw new ExecError(`Exited ${result.code}: ${command}${stderr ? `
-${stderr.trim()}` : ""}`, {
-			code: result.code,
-			stdout,
-			stderr,
-			command,
-		});
-	}
-	return { stdout, stderr, code: result.code };
-}
-
-/** Run and swallow failures, returning null instead. For probe-style calls. */
-async function tryRun(command, args = [], options = {}) {
-	try {
-		return await run(command, args, { ...options, rejectOnNonZero: false });
-	} catch {
-		return null;
-	}
-}
-
-/**
- * Spawn a long-lived child, streaming stdout lines to a callback.
- * Used for CLIs whose output only materialises after tens of seconds.
- */
-function stream(command, args = [], { onLine, onExit, cwd, env = process.env, timeoutMs = 180_000 } = {}) {
-	return new Promise((resolve) => {
-		const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-		let buffer = "";
-		let stderr = "";
-		let timedOut = false;
-
-		const timer = setTimeout(() => {
-			timedOut = true;
-			child.kill("SIGKILL");
-		}, timeoutMs);
-
-		child.stdout?.setEncoding("utf8");
-		child.stderr?.setEncoding("utf8");
-		child.stdout?.on("data", (chunk) => {
-			buffer += chunk;
-			let index;
-			while ((index = buffer.indexOf("\n")) >= 0) {
-				const line = buffer.slice(0, index).trim();
-				buffer = buffer.slice(index + 1);
-				if (line) onLine?.(line);
-			}
-		});
-		child.stderr?.on("data", (d) => {
-			stderr += d;
-		});
-		child.on("error", (error) => {
-			clearTimeout(timer);
-			resolve({ code: -1, stdout: "", stderr: stderr || error.message, spawnError: error });
-		});
-		child.on("close", (code) => {
-			clearTimeout(timer);
-			if (buffer.trim()) onLine?.(buffer.trim());
-			resolve({ code: timedOut ? -2 : code, stdout: "", stderr, timedOut });
-		});
-		child.stdin?.end();
-	});
-}
-return { ExecError, taskkillPath, killTree, execute, withStopSignals, run, tryRun, stream };
+return { taskkillPath, killTree, execute, withStopSignals };
 })();
 
 // ======================================================================

@@ -115,6 +115,6 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
 - After a failure, do not send the same task more than one more time. Read `error` and `log_file` first.
 - A dispatch can take minutes. Your shell tool stops a command at its own limit (Claude Code: 120 seconds, at most 600).
   Raise that limit, use `--timeout 500` or less, or run `hd` in the background, and add `--out <file>`. If you stop `hd`,
-  the target stops too, the work is lost and the quota is used. On POSIX use SIGTERM: after SIGKILL the target keeps running.
-  On Windows a helper process of the target can keep running.
+  the target stops too, the work is lost and the quota is used. On POSIX use SIGTERM: then `hd` also writes the log and deletes its temporary files.
+  After a hard kill, a second process of `hd` stops the target. On Windows, some helpers of a Codex from npm can keep running then.
 - Tell the operator which target and model did the work, and the usage.

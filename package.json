@@ -1,6 +1,6 @@
 {
   "name": "harness-dispatch",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "A skill and a command (hd) that send a task from one coding agent CLI to another (Claude Code, OpenAI Codex, Google Antigravity, ZCode) and return one JSON result.",
   "license": "Apache-2.0",

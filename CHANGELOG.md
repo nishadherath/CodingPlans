@@ -11,6 +11,7 @@ Back to the [README](README.md).
 - New command `harness-dispatch-install`: install from a release tag with `npx`, without a clone ([install](docs/install.md)). There is no `npm publish`.
 - Fixed: the installer did nothing, with exit code 0, when it ran through a linked folder.
 - New: [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+- Fixed: a hard kill of `hd` (SIGKILL, or a stop on Windows) left the target (POSIX) or the helpers of a native target (Windows) running. A small second process now stops them. It needs no native code. It uses about 60 MB of memory during a run, and short probes do not start it. For a Node target on Windows (for example Codex from npm) it also lists the native programs that the target started, some seconds after the start. The limits are in `docs/safety.md`.
 - New: `node scripts/prove.mjs` repeats the live proofs of the access modes. It is off by default. It judges the files and not the words of the agent. A usage limit or a timeout is "no proof".
 - New: `hd doctor` has the field `proof`, and a note when the installed version of a target is not the proved one. The exit code does not change. It is an addition: a reader that rejects unknown fields fails.
 - New: `--env base[,NAME...]` for `run` and `doctor` limits the environment of the target (finding F7). The default does not change.

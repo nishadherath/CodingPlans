@@ -80,7 +80,13 @@ Live runs created a file on each target in write mode.
 
 **The caller stops `hd` on POSIX.** On SIGTERM, SIGINT and SIGHUP, `hd` sends SIGKILL to each running target and its helpers at once. Then it writes the log and the use record, and it deletes the temporary files of the run. After at most 2 seconds it ends with the same signal. A shell shows 128 + the signal number.
 
-**The caller stops `hd` on Windows.** The target program stops with `hd`. A helper that a native target program started (for example a shell command) can keep running. The test of 2026-12-26 used `cmd.exe` as the target: its child process stayed. With a Node program as the target, the child process stopped too. To stop everything, stop the process tree of `hd` (`taskkill /T /F /PID <pid>`), or let `--timeout` end the run.
+**The caller kills `hd` hard** (SIGKILL, or any stop on Windows). No code of `hd` can run then. So `hd` starts a small second process with each run, the watchdog. It holds a pipe of `hd`. When the pipe closes and the target has not ended, the watchdog stops the target and its helpers:
+
+- On POSIX it sends SIGKILL to the process group of the target.
+- On Windows the target program stops with `hd`. The watchdog uses PowerShell to stop the helpers, with the same checks as after a timeout. For a target that is a Node program, for example Codex from npm, it makes a list of the native programs that the target started, some seconds after the start. So it also finds the helpers of these programs. It does not use `taskkill`, because the process id of the target is free then.
+
+The watchdog leaves when the target ends. So a helper of a finished target runs on, also when `hd` is killed while it waits for the output. `hd` writes no result, no log and no use record after a hard kill. If the watchdog cannot start, the run goes on without it.
+You can also stop the process tree of `hd` (`taskkill /T /F /PID <pid>`). This stops the target, its helpers and the watchdog.
 
 ### What `helper_may_run` says
 
@@ -100,8 +106,9 @@ When the value is `true`, look at the processes of your machine before you start
 | The target finished, and its helper runs on. | Intended | The task can have the order to start a server. |
 | A helper made its own session (`setsid`, POSIX). | Intended | It looks the same as a service that you want. |
 | The parent of the helper ended before the helper was found (Windows). | Intended | The link to the target is gone. A guess could stop a program of yours. |
-| The caller sends SIGKILL to `hd` (POSIX). The target itself keeps running, uses quota and can write files. The temporary files of the run stay. | Cannot be closed in `hd` | No program can handle SIGKILL. Send SIGTERM first. |
-| The caller stops `hd`, and the target is a native program (Windows). | Open | Only a job object can stop these helpers, and it needs native code. `hd` has no native code and no dependency. |
+| The caller kills `hd` hard, and the target is a Node program (Windows), for example Codex from npm. The helpers of a native program that the target started can run on in two cases: the kill comes in the first seconds, or the native program started later than the list of the watchdog. | Open | The native program stops with the target. Then nothing links its helpers to the target. A list during the whole run would need a second program that always runs. |
+| The caller kills `hd` hard, and PowerShell is forbidden, or another program already has the process id of the target (Windows). | Open | `taskkill` knows only the process id. It could stop a program of yours. |
+| The caller kills `hd` hard in the first moment of a run, before the watchdog runs. For a version probe or a run with `--timeout 60` or less, this is the first second. | Open | The watchdog can start only after the target. |
 | PowerShell is forbidden or slow, and `taskkill` does the work (Windows). | Open | `taskkill` makes its process list one time and does not see a later helper. It also reads the list from WMI, and on a very loaded machine WMI cancels that after about 30 seconds (measured on 2026-12-26). |
 | Your user cannot open the helper, for example because it runs with another account (Windows). `helper_may_run` is `true`. | Open | `hd` has only the rights of your user. |
 | Both ways need more than 45 seconds, or the clock of the machine changed during the run (Windows). | Open | A longer wait would pass the time limit of the caller. The start time is the only proof that a process id is still the same program. |

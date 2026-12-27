@@ -6,7 +6,7 @@ The hub session updates this file at each handoff and at each gate. Section 6 of
 
 ## Goal
 
-This repository holds the skill `harness-dispatch`. An agent in one coding harness runs one script and sends a task to a different coding agent CLI (Claude Code, OpenAI Codex, Google Antigravity). The script returns one JSON result. The operator set this goal on 2026-11-20.
+This repository holds the skill `harness-dispatch`. An agent in one coding harness runs one script and sends a task to a different coding agent CLI (Claude Code, OpenAI Codex, Google Antigravity, ZCode). The script returns one JSON result. The operator set this goal on 2026-11-20.
 
 Start with the [README](../README.md). The specification is [design/harness-dispatch-contract.md](design/harness-dispatch-contract.md).
 
@@ -14,8 +14,8 @@ Start with the [README](../README.md). The specification is [design/harness-disp
 
 - **Release:** `0.5.0` on `main`, tag `v0.5.0` (2026-12-27). The tags `v0.4.1`, `v0.4.0`, `v0.3.1` and `v0.3.0` are the releases before it. Tags with `-docs` in the name change documents only. The repository is public since 2026-11-21. The history was written again on that day, so all commit ids after the second commit are new. **Versions up to 0.4.1 have a security fault with Antigravity 1.6.4: a read run can write files.**
 - **Skill:** built, reviewed, verified by live runs on all three targets, documented, and installed on the operator's machine. All seven harnesses load it. The repository is version 0.5.0. The four installed copies are version 0.5.0 too.
-- **Work in progress:** none. The stages P0, P2, P3, P4 and P5 of the analysis are not approved.
-- **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. No part of that work is approved.
+- **Work in progress:** release 0.6.0 ([plan](dispatch/2026-12-27-open-work.plan.json), [handoff](handoffs/2026-12-27-open-work.md)).
+- **Analysis:** [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md) is the current analysis of the project. It has 15 findings and a proposed order of work. The stages are closed (see "Open work").
 - **Optimization plan:** [analysis/2026-12-19-skills-and-optimization-plan.md](analysis/2026-12-19-skills-and-optimization-plan.md) names the skills that lower the cost of the work, gives a model and effort policy, and proposes the stages O0 to O6. The operator approved its stages on 2026-12-26. Results: [analysis/2026-12-26-o-stage-results.md](analysis/2026-12-26-o-stage-results.md) (baseline, prompt audit, listing cost, model and effort table). The acceptance review is [dispatch/2026-12-26-acceptance.md](dispatch/2026-12-26-acceptance.md).
 - **Targets on 2026-12-27:** Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.6.4. These are the versions of the proof.
 - **Tests:** 321 tests. Windows 11: 304 pass, 0 fail, 17 skipped. Linux (Kali in WSL2) and macOS (GitHub machines, Apple silicon and Intel): 294 pass, 0 fail, 27 skipped on each. Node 22, commit `f2d7105`. Eight skips are the opt-in live tests of the legacy tool. The others need the other system. The workflow `.github/workflows/test.yml` runs the tests at each push to `main` and at each pull request. `npm run test:quiet` prints about 300 bytes for a passing run.
@@ -50,7 +50,7 @@ OpenCode reads the shared folder and the Claude Code folder. It thus finds the s
 
 The installed copies do not follow the repository. Run the installer again after each change to `skill/harness-dispatch/`.
 
-No allow rule for `node` was added to any harness. Antigravity and the Claude Code CLI need that rule before they can run the script as a caller. See [install.md](install.md).
+This project added no allow rule for `node` to any harness. On 2026-12-27 the Antigravity settings of the operator already had two broad rules for `node`. The Claude Code CLI needs a rule before it can run the script as a caller. See [install.md](install.md).
 
 ## Proof state
 
@@ -82,8 +82,8 @@ Callers:
 
 The user document for these limits is [safety.md](safety.md).
 
-- Antigravity and Claude Code read runs keep the web search. Codex read runs keep the image generation tool.
-- Antigravity starts the MCP servers of a plugin in the working folder, also in a read run. Do not use a folder that you do not trust. The deny rules do not refuse the list of MCP resources.
+- Antigravity, Claude Code and ZCode read runs keep the web search. Codex read runs keep the image generation tool.
+- Antigravity starts the MCP servers of a plugin in the working folder, also in a read run. Do not use a folder that you do not trust. A read run can read the resources of your MCP servers.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after approval.
 - Live runs were made on Windows 11 only. The test suite passes on Linux and macOS too, with fake targets.
@@ -92,29 +92,39 @@ The user document for these limits is [safety.md](safety.md).
 - OpenCode finds the skill in two folders and writes one warning about the duplicate name.
 - The default installer run skips the shared folder when `~/.agents` does not exist. The skip line names the command that installs there.
 - The public repository was replaced on 2026-11-21 by a new one that holds only the clean history. A clone from before that day holds the old data and cannot merge with the new history. See [handoffs/2026-11-21-h7-public-repository-check.md](handoffs/2026-11-21-h7-public-repository-check.md).
-- The live proofs are for the target versions of 2026-12-27. Nothing proves a mapping again after a vendor update (findings F1 and F2 of the analysis). The update of Antigravity from 1.5.13 to 1.6.4 broke the read mapping, so this limit is real.
+- The live proofs are for the target versions of 2026-12-27. `hd doctor` says when the installed version is another one. `scripts/prove.mjs` repeats the proof for file writes.
+- ZCode: no option for the model, the prompt is on the command line, write access can write outside the working folder, and refused calls are not reported.
 - Four small limits from the acceptance of 0.5.0 stay by decision ([report](dispatch/2026-12-27-acceptance-limits.md)). F13: a target that ends by itself during the stop is a `timeout`, and the message says that the log can have the answer. F14: Codex cannot switch off an MCP server with a dot in its name, so the read run does not start. F15: a local and a domain account with one name share a log folder name. F17 (POSIX): a stop signal in the wait for output can reach a new owner of the process group id, after all ids were used one time.
 
 ## Open work
 
-None of this work is approved. The analysis of 2026-12-06 proposes an order for it, and four decisions for the operator: [analysis/2026-12-06-project-analysis.md](analysis/2026-12-06-project-analysis.md), section 6.
+Release 0.6.0 closed the earlier list. The table below the open items says how each item ended.
 
-| Item | Needs |
+| Open item | Needs |
 |---|---|
-| Allow rules for `node` in Antigravity and in the Claude Code CLI | The operator: it changes permission settings |
-| The dispatch targets ZCode, OpenCode and Cline | An adapter for each. Cline and ZCode have a headless command. OpenCode has only the desktop app on this machine. |
-| `stream-json` sessions for Antigravity (long prompts, warm sessions) | Not planned |
-| Decision G of the optimization plan: switch off the connectors that no stage uses, for this folder. The listings are over the 10 percent threshold (section 3 of the results report). | The operator: it changes app settings. Measure with `/context` before and after. |
-| Stage O5, part 3: new cheap dispatch targets (Cline, ZCode) | The proof method of stage P3 of the analysis, and the operator's approval of P5 |
-| The prompt audit findings A6, A8, A9 and A10 of the results report (repeated persona lines, a critic line with no test, ASD-STE100 for chat, one example model id). The operator chose on 2026-12-26: A7 removed, A9 kept, A6 and A8 left. | None. Decided. |
-| Antigravity read runs: does `read_resource` read a resource of an MCP server of the user, and does a deny rule stop it? | One or two live runs with a stand-in MCP server that has a resource |
-| Windows: when a caller stops `hd` and the target is a native program, its helpers can stay | A job object. It needs native code or a helper program, and no runtime dependency is allowed now. |
-| Stages P0 (decisions A to D of the analysis), P2 to P5 | The operator: approval of each stage and each decision |
-| The legacy Cline provider repair | Deferred. The defect list is in [analysis/2026-11-20-project-assessment.md](analysis/2026-11-20-project-assessment.md), section 4. The analysis of 2026-12-06 proposes to move the tool out of `main` (decision B). |
+| Live proofs on macOS and Linux | A machine with a signed-in account for each target. `scripts/prove.mjs` makes the runs. |
+| Antigravity settings of the operator: the broad rules `command(node)` and `command(regex:node .*)` are there. A rule for the path of the installed script is safer. | The operator: it changes permission settings |
+| GitHub private vulnerability reporting is off. `SECURITY.md` names it as the way to report. | The operator: a setting of the repository |
+| `ask` rules in `.claude/settings.json` for `prove.mjs --live` and `harness-dispatch-install`. The rules for the legacy tool have no use now. | The operator: it changes permission rules |
+| Decision G: switch off the connectors that no stage uses, for this folder | The operator: `/mcp` in the app. Measure with `/context` before and after. |
+
+| Closed item | How |
+|---|---|
+| Decision A, the audience | Other people too (operator, 2026-12-27). Install with `npx` from a tag, `CONTRIBUTING.md`, `SECURITY.md`. No `npm publish`. |
+| Decision B, the legacy tool | On the branch `legacy-cline-providers`, not on `main` (operator, 2026-12-27). Its repair is not planned. |
+| Decision C, live checks that repeat | Option 2: `scripts/prove.mjs`. The operator approves each use. |
+| Decision D, allow rules for `node` | The operator approved a narrow rule for Antigravity. The broad rules were already there, so a narrow one changes nothing until they go. See the open item. |
+| Stage P2, workflow and POSIX | Done in 0.5.0 |
+| Stage P3, a proof that does not decay | Done: `prove.mjs`, `proof` in `hd doctor`, the depth guard seen live in three targets |
+| Stage P4, the product shape | Done with decision B |
+| Stage P5 | ZCode is a target. Cline is not (operator). OpenCode has no headless command on this machine. `--env` limits the environment. Antigravity takes the prompt on stdin. A job mode is not planned: `--out` with a background shell does the same, and a job mode changes principle 1 of the contract. Warm sessions are not planned. |
+| Antigravity and MCP resources | Tested: a read run can read them, and no rule stops it. A documented limit. |
+| Windows: helpers of a native target when a caller stops `hd` | Corrected with a watchdog process. The cases that stay are in [safety.md](safety.md#helpers-that-can-stay). |
+| Prompt audit findings A6, A8, A9, A10 | Decided by the operator on 2026-12-26 |
 
 ## Gates that always need the operator
 
-A live dispatch or live test, an installer run with `--apply`, a real `fix` run of the legacy tool, `git push`, a release, and each message to an external party.
+A live dispatch or live test, an installer run with `--apply`, a run of `prove.mjs --live`, `git push`, a release, and each message to an external party.
 
 ## History
 

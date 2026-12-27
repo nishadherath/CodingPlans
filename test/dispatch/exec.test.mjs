@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 
-import { execute, killTree, run } from "../../src/util/exec.mjs";
+import { execute, killTree } from "../../src/util/exec.mjs";
 import { nativeChildren, powershellPath, snapshotStop } from "../../src/util/windows-tree.mjs";
 
 const node = process.execPath;
@@ -670,14 +670,6 @@ test("execute reports a helper that still holds the output after the stop of the
 	const result = await pending;
 	assert.deepEqual([result.timedOut, result.helperMayRun], [true, true]);
 	assert.equal(alive(readPid(dir, "helper")), true, "this helper is a known limit (docs/safety.md)");
-});
-
-test("run keeps its legacy behaviour: rejects on non-zero, timeout and spawn failure", async () => {
-	await assert.rejects(run(node, ["-e", "process.exit(2)"]), (error) => error.name === "ExecError" && error.code === 2 && /Exited 2/.test(error.message));
-	const soft = await run(node, ["-e", "process.exit(2)"], { rejectOnNonZero: false });
-	assert.equal(soft.code, 2);
-	await assert.rejects(run(node, ["-e", "setInterval(()=>{},1000)"], { timeoutMs: 300 }), (error) => error.timedOut === true && /Timed out after 300ms/.test(error.message));
-	await assert.rejects(run(join(tmpdir(), "hd-no-such-program-xyz")), (error) => /Failed to spawn/.test(error.message));
 });
 
 // H2: "C:\Windows" (one backslash) in a JS string is "C:Windows". Without SystemRoot and
