@@ -16,8 +16,8 @@ import { fixture, makeCtx, makeRequest, makeResult } from "./helpers.mjs";
 const SCHEMA_TEXT = '{ "type": "object" }';
 const schema = { path: "/abs/schema.json", text: SCHEMA_TEXT };
 
-test("the registry lists the three version 1 targets", () => {
-	assert.deepEqual(TARGET_IDS, ["claude", "codex", "antigravity"]);
+test("the registry lists the targets", () => {
+	assert.deepEqual(TARGET_IDS, ["claude", "codex", "antigravity", "zcode"]);
 	assert.equal(getHarness("codex"), codex);
 	assert.equal(getHarness("nope"), undefined);
 	for (const adapter of HARNESSES) {
