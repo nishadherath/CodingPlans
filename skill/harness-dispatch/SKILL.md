@@ -1,6 +1,6 @@
 ---
 name: harness-dispatch
-description: Send a self-contained task to a different coding agent CLI on this machine (Claude Code, OpenAI Codex, Google Antigravity) and get one JSON result back. Use when the operator asks to dispatch, delegate or hand work to another harness or model family, to get a second opinion from a different vendor's model, or to run a task on a cheaper model that this harness does not offer. Do not use for work that a sub-agent of the current harness can do.
+description: Send a self-contained task to a different coding agent CLI on this machine (Claude Code, OpenAI Codex, Google Antigravity, ZCode) and get one JSON result back. Use when the operator asks to dispatch, delegate or hand work to another harness or model family, to get a second opinion from a different vendor's model, or to run a task on a cheaper model that this harness does not offer. Do not use for work that a sub-agent of the current harness can do.
 ---
 
 # harness-dispatch
@@ -26,7 +26,7 @@ Do not use it when a sub-agent of your own harness can do the work, or when the 
 
 | Command | Purpose |
 |---|---|
-| `run --to <claude\|codex\|antigravity>` | Send a task. Prompt: `--prompt <text>`, `--prompt-file <path>` or stdin. |
+| `run --to <claude\|codex\|antigravity\|zcode>` | Send a task. Prompt: `--prompt <text>`, `--prompt-file <path>` or stdin. |
 | `list` | Show each target, its executable and its version. No model call. |
 | `doctor [--to <id>]` | Check: installed, startable, signed in, and if the read access was proved with this version (`proof`). No model call. |
 | `models --to <id>` | List model ids (Antigravity only). No model call. |
@@ -44,8 +44,7 @@ node "<folder of this file>/scripts/hd.mjs" run --to antigravity --prompt-file b
 node "<folder of this file>/scripts/hd.mjs" run --to codex --resume <session_id> --prompt "Now check the tests too."
 ```
 
-Antigravity limits the prompt to 24,000 characters.
-`--model` goes to the target unchanged. Use `models --to antigravity` to see valid ids.
+ZCode takes no `--model`, `--effort` or `--schema`, and at most 24,000 prompt characters. For the others, `--model` goes to the target unchanged (Antigravity ids: `models --to antigravity`).
 `hd` picks the newest installed `codex` program. `list` shows the one it picked.
 To force a program, set `HARNESS_DISPATCH_<ID>_PATH` to an absolute path, for example `HARNESS_DISPATCH_CODEX_PATH`.
 
@@ -55,7 +54,8 @@ What access `read` means for each target:
 |---|---|
 | Claude Code | No shell tools, no edit tools, no MCP servers, no user, project or local settings, no hooks from them. Managed settings still apply. Only the tools for file read, file search, web search, sub-agents and skills are on. |
 | Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and configured MCP servers are off. The built-in web tool is off. |
-| Antigravity | Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session. The web search stays available. Do not use a folder that you do not trust as `--cwd`: Antigravity starts the MCP servers of the plugins in it. |
+| Antigravity | Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session. The web search stays available. The agent can read resources of your MCP servers. Do not use a folder that you do not trust as `--cwd`: Antigravity starts the MCP servers of the plugins in it. |
+| ZCode | Plan mode of the program, and no tools for shell, file writes, page fetches, sub-agents or other sessions. Each MCP call is refused, but your MCP servers start. The web search stays available. Do not use a folder that you do not trust as `--cwd`. |
 
 For all targets: do not put content from a source that you do not trust into a dispatch.
 

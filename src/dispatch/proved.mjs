@@ -16,6 +16,9 @@ export const PROVED = {
 	claude: { version: "2.1.354", date: "2026-12-27" },
 	codex: { version: "0.179.0", date: "2026-12-27" },
 	antigravity: { version: "1.6.4", date: "2026-12-27" },
+	// By hand and not by the script: the model of ZCode obeys plan mode and often does
+	// not try to write (docs/handoffs/2026-12-27-zcode-and-antigravity.md, runs 8 and 9).
+	zcode: { version: "0.18.4", date: "2026-12-27" },
 };
 
 /**

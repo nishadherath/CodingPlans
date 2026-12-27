@@ -140,7 +140,7 @@ async function runTask(request, deps, run) {
 	// A cap that is silently ignored is worse than none.
 	if (request.maxCostUsd && !caps.maxCost) return fail("usage", `${adapter.name} cannot enforce a cost cap. Remove --max-cost, or use --to claude.`);
 	if (request.effort && !caps.efforts.includes(request.effort)) {
-		return fail("usage", `${adapter.name} accepts these effort levels: ${caps.efforts.join(", ")}.`);
+		return fail("usage", caps.efforts.length > 0 ? `${adapter.name} accepts these effort levels: ${caps.efforts.join(", ")}.` : `${adapter.name} has no option for the effort. Remove --effort.`);
 	}
 	if (!deps.isDirectory(request.cwd)) return fail("usage", `The working directory does not exist: ${request.cwd}`);
 

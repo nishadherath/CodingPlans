@@ -13,7 +13,7 @@ The operator uses many coding agent harnesses on one machine. An agent in one ha
 
 This repository becomes a **skill** named `harness-dispatch`. The skill is one instruction file and one script with no dependencies. The operator installs the same skill in each harness.
 
-- Dispatch targets in version 1: Claude Code (`claude`), OpenAI Codex (`codex`), Google Antigravity (`agy`).
+- Dispatch targets in version 1: Claude Code (`claude`), OpenAI Codex (`codex`), Google Antigravity (`agy`). Since 0.6.0 also ZCode (`zcode.cjs` in the desktop app, Windows).
 - Dispatch targets later: GLM ZCode, OpenCode, Cline.
 - Harnesses that can hold the skill: Claude Code, Codex, Antigravity, ZCode, OpenCode, Cline, DeepSeek Harness, and others that read a `SKILL.md` folder.
 - The installer changes a harness folder only with `--apply`. The operator approves each such run.
@@ -45,6 +45,7 @@ src/dispatch/harnesses/index.mjs         registry
 src/dispatch/harnesses/claude.mjs
 src/dispatch/harnesses/codex.mjs
 src/dispatch/harnesses/antigravity.mjs
+src/dispatch/harnesses/zcode.mjs
 bin/harness-dispatch.mjs                 three lines: import main, run it
 scripts/install-skill.mjs                installer, dry run by default
 test/dispatch/*.test.mjs
@@ -58,7 +59,7 @@ The older tool `coding-plans` is on the branch `legacy-cline-providers`.
 ## 4. Command line
 
 ```
-hd run --to <claude|codex|antigravity>
+hd run --to <claude|codex|antigravity|zcode>
        [--prompt <text> | --prompt-file <path>]      default: read the prompt from stdin
        [--model <id>] [--effort <low|medium|high|xhigh|max>]
        [--access <read|write>]                       default: read
@@ -261,7 +262,7 @@ Other targets use the same override and a one-candidate list.
 | Request | Arguments |
 |---|---|
 | Base | `-p <prompt> --output-format json --print-timeout <seconds>s` |
-| Prompt | Argument of `-p`. If the prompt is longer than 24,000 characters, stop with `prompt-too-long`. |
+| Prompt | One line on stdin: `{"event":"user","message":{"content":"<prompt>"}}`. No limit of `hd`. Needs version 1.1.15 or later. |
 | `--model`, `--effort` | `--model <slug>`, `--effort <level>` |
 | `--access read` | `--mode plan --settings {"permissions":{"deny":["command(*)","write_file(*)","mcp(*)","execute_url(*)","read_url(*)"]}}` (the JSON is one argument) |
 | `--access write` | `--mode accept-edits` |
@@ -289,7 +290,23 @@ Live checks (2026-11-20): `-p <prompt>`, `--conversation`, `--json-schema` (fill
 
 `agy` is a real executable at `%LOCALAPPDATA%\agy\bin\agy.exe`. A shell that started before the install does not have it on `PATH`. Check that location when `PATH` does not have it.
 
-Later work, not in version 1: the `stream-json` mode for long prompts and warm sessions, and `agy acp`.
+`read_resource` reads a resource of an MCP server of the user although `mcp(*)` is denied (live, 1.6.4). There is no rule for it. `toolPermission` `strict` refuses `read_file` too, so it is not used.
+Output: one JSON event for each line (`init`, `step_update`, `result`). The `result` of the last `result` event has the fields above. A stream without a `result` event is `bad-output`.
+Later work, not in version 1: warm sessions, and `agy acp`.
+
+### 7.4 ZCode (`zcode.cjs` 0.18.4)
+
+| Request | Arguments |
+|---|---|
+| Start | `node --import=data:<module> <zcode.cjs>`. The module sets `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE` and `ZCODE_MODEL_RETRY_MAX_RETRIES=3`, when the user did not set them. |
+| Base | `--json --workflow-mode disabled` |
+| Prompt | `--prompt=<text>`, at most 24,000 characters. A prompt that starts with `/` gets `Task: ` in front, or ZCode runs it as a command. |
+| `--access read` | `--mode plan --disallowed-tools=<list>` (list: `READ_REMOVED_TOOLS` in `zcode.mjs`) |
+| `--access write` | `--mode edit --disallowed-tools=AskUserQuestion,EnterPlanMode,ExitPlanMode` |
+| `--resume` | `--resume <sess_id>` |
+| `--model`, `--effort`, `--schema`, `--max-cost` | `usage` |
+
+The command line has no allow list of tools. So the first barrier is plan mode, which refuses each tool that is not read-only, also a new one. The list of removed tools is the second barrier. `--mode` is always passed, because the default for `--prompt` is `yolo`. Output: one JSON object with `sessionId`, `response` and `usage`. A failure has text on stderr only. `hd` keeps only its error lines, because the text holds a device id.
 
 ## 8. Safety rules
 
@@ -310,7 +327,7 @@ Later work, not in version 1: the `stream-json` mode for long prompts and warm s
 `skill/harness-dispatch/SKILL.md` requirements:
 
 1. Front matter with `name: harness-dispatch` and this description:
-   `Send a self-contained task to a different coding agent CLI on this machine (Claude Code, OpenAI Codex, Google Antigravity) and get one JSON result back. Use when the operator asks to dispatch, delegate or hand work to another harness or model family, to get a second opinion from a different vendor's model, or to run a task on a cheaper model that this harness does not offer. Do not use for work that a sub-agent of the current harness can do.`
+   `Send a self-contained task to a different coding agent CLI on this machine (Claude Code, OpenAI Codex, Google Antigravity, ZCode) and get one JSON result back. Use when the operator asks to dispatch, delegate or hand work to another harness or model family, to get a second opinion from a different vendor's model, or to run a task on a cheaper model that this harness does not offer. Do not use for work that a sub-agent of the current harness can do.`
 2. Not more than 120 lines. Plain Markdown. No tool name that only one harness has.
 3. It tells the agent to run `node "<folder of this file>/scripts/hd.mjs" ...`.
 4. It contains: when to use it and when not, the `run` command with one example for each target, the envelope fields that matter, the exit codes, and the rules below.

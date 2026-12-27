@@ -312,11 +312,11 @@ test("the log file records the exit code and signal of the target", async () => 
 	}
 });
 
-test("prompt-too-long for antigravity: exit code 2, no spawn", async () => {
+test("prompt-too-long for zcode: exit code 2, no spawn", async () => {
 	const box = sandbox();
 	try {
 		const exec = fakeExec(makeResult());
-		const envelope = await dispatch(makeRequest({ to: "antigravity", cwd: box.dir, prompt: "x".repeat(24001) }), { env: box.env, exec, tmpRoot: box.tmpRoot });
+		const envelope = await dispatch(makeRequest({ to: "zcode", cwd: box.dir, prompt: "x".repeat(24001) }), { env: { ...box.env, HARNESS_DISPATCH_ZCODE_PATH: process.execPath }, exec, tmpRoot: box.tmpRoot });
 		assert.equal(envelope.error.code, "prompt-too-long");
 		assert.equal(envelope.exit_code, 2);
 		assert.equal(exec.calls.length, 0);
@@ -394,18 +394,19 @@ test("the environment is not printed: the envelope has no env data", async () =>
 test("list and doctor use only version and auth probes", async () => {
 	const box = sandbox();
 	try {
+		const env = { ...box.env, HARNESS_DISPATCH_ZCODE_PATH: process.execPath };
 		const exec = fakeExec((command, args) => {
 			if (args[0] === "--version") return makeResult({ stdout: "9.8.7\n" });
 			if (args.join(" ") === "auth status --json") return makeResult({ stdout: '{"loggedIn":true}' });
 			if (args.join(" ") === "login status") return makeResult({ code: 1, stdout: "Not logged in" });
 			return makeResult({ code: 9 });
 		});
-		const list = await listTargets({ env: box.env, exec });
-		assert.deepEqual(list.targets.map((t) => [t.id, t.installed, t.version]), [["claude", true, "9.8.7"], ["codex", true, "9.8.7"], ["antigravity", true, "9.8.7"]]);
+		const list = await listTargets({ env, exec });
+		assert.deepEqual(list.targets.map((t) => [t.id, t.installed, t.version]), [["claude", true, "9.8.7"], ["codex", true, "9.8.7"], ["antigravity", true, "9.8.7"], ["zcode", true, "9.8.7"]]);
 
-		const report = await doctor(undefined, { env: box.env, exec });
+		const report = await doctor(undefined, { env, exec });
 		const byId = Object.fromEntries(report.targets.map((t) => [t.id, t.authenticated]));
-		assert.deepEqual(byId, { claude: true, codex: false, antigravity: null });
+		assert.deepEqual(byId, { claude: true, codex: false, antigravity: null, zcode: null });
 		assert.equal(report.ok, false);
 		assert.equal(report.exit_code, 1);
 

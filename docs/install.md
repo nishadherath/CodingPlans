@@ -6,7 +6,7 @@ Back to the [README](../README.md). Next: [usage](usage.md).
 ## Requirements
 
 - Node 22 or later, on the `PATH` of each harness that calls the skill.
-- At least one target CLI: `claude` (Claude Code), `codex` (OpenAI Codex), `agy` (Google Antigravity).
+- At least one target CLI: `claude` (Claude Code), `codex` (OpenAI Codex), `agy` (Google Antigravity), or the ZCode desktop app (Windows).
 - A sign-in for each target that you use. The skill never signs in for you.
 - For the install without a clone: `git` and `npm`.
 - For Codex: a recent version. Version 0.154.0 was rejected by the service. The skill selects the newest `codex` program that it finds. This includes the program inside Codex Desktop.

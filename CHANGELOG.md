@@ -4,6 +4,9 @@ Back to the [README](README.md).
 
 ## 0.6.0 (2026-12-27)
 
+- **New target: ZCode** (`--to zcode`), from the desktop app on Windows. Live runs proved read access. ZCode uses the default model of its settings. It has no `--model`, `--effort` or `--schema`.
+- Antigravity: the prompt goes to the program on stdin. The limit of 24,000 characters is gone, and the prompt is not in the process list. Needs Antigravity 1.1.15 or later.
+- Known limit: an Antigravity read run can read the resources of your MCP servers. No permission rule stops it.
 - **`main` holds one product.** The older tool `coding-plans`, the folder `dist/` and the package API are gone. The branch `legacy-cline-providers` has them.
 - New command `harness-dispatch-install`: install from a release tag with `npx`, without a clone ([install](docs/install.md)). There is no `npm publish`.
 - Fixed: the installer did nothing, with exit code 0, when it ran through a linked folder.

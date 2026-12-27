@@ -21,12 +21,14 @@ The mappings below are the corrected ones.
 | Claude Code | No shell tools, no edit tools, no MCP servers. The user, project and local settings files are ignored, and so are the hooks from them. Managed settings and settings passed on the command line still apply. Only the tools for file read, file search, web search, sub-agents and skills are on. |
 | Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and the configured MCP servers are off. The built-in web tool is off. |
 | Antigravity | Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session. The web search stays available. |
+| ZCode | Plan mode, which the program enforces. The tools for shell commands, file writes, page fetches, sub-agents and other sessions are removed. Each MCP call is refused. The web search stays available. |
 
-Proof, from live runs (2026-12-27, Claude Code 2.1.354, Codex 0.179.0, Antigravity 1.6.4):
+Proof, from live runs (2026-12-27, Claude Code 2.1.354, Codex 0.179.0, Antigravity 1.6.4, ZCode 0.18.4):
 
 - Claude Code: a forced prompt wrote no file. A read question was answered. No MCP server started.
 - Codex: a forced prompt wrote no file, and the shell had no network. The web tool was absent, also in a sub-agent. A read question was answered.
 - Antigravity: the file tools, the shell command, the workflow tool and an MCP tool were refused. In a sub-agent, the file tool, the shell command and the MCP tool were refused too. A read question was answered.
+- ZCode 0.18.4: calls to `Write`, `Edit`, `Bash` and `Agent` gave "Tool not found". Two MCP tools with an allow rule were refused. No file changed. A read question was answered. Three earlier runs gave no proof, because the model did not try ([record](handoffs/2026-12-27-zcode-and-antigravity.md)).
 
 The table of the runs is in [handoffs/2026-12-27-live-proofs.md](handoffs/2026-12-27-live-proofs.md). A vendor update can change what these rules do. `hd doctor` shows the proved version in `proof`, and adds a note when the installed version is another one. `node scripts/prove.mjs --live --to <id>` in the repository repeats the proof for file writes. It uses plan quota (three runs for each target).
 
@@ -41,6 +43,7 @@ The table of the runs is in [handoffs/2026-12-27-live-proofs.md](handoffs/2026-1
 | Claude Code | Edits are accepted. **Each shell command that needs approval is refused**, because nobody can answer a prompt. A task that must run tests can fail. |
 | Codex | The sandbox allows writes in the workspace. Approvals are off. Your plugins and MCP servers stay as you configured them. |
 | Antigravity | File edits are accepted. There is no deny rule. A shell command follows the allow rules in your Antigravity settings. |
+| ZCode | File edits are accepted, **also outside the working folder**. A shell command that needs approval is refused. |
 
 Live runs created a file on each target in write mode.
 
@@ -48,10 +51,13 @@ Live runs created a file on each target in write mode.
 
 - By default the target gets all environment variables of the caller, API keys of other vendors included. `--env base` limits them ([usage](usage.md#the-environment-of-the-target)). It is not a sandbox: the target can still read each file that your user can read.
 - Antigravity and Claude Code read runs keep the web search. A hostile prompt could put data in a search text.
-- Antigravity read runs: the agent has no tool that fetches a page, so no live call reached the two rules for page fetches and URLs. The rule for MCP does not refuse `list_resources` (seen with 1.6.4), and `read_resource` was not called. So a read run can possibly read the resources of your MCP servers. The tools `schedule` and `swarm` were not called. `schedule` can make a repeating job. Nothing shows if such a job has the deny rules of the run.
+- Antigravity read runs: the agent has no tool that fetches a page, so no live call reached the two rules for page fetches and URLs. The rule for MCP does not refuse `list_resources` (seen with 1.6.4), and `read_resource` gave the content of a resource. No permission rule that was tried stops it. **So a read run can read the resources of your MCP servers.** It cannot call their tools. The tools `schedule` and `swarm` were not called. `schedule` can make a repeating job. Nothing shows if such a job has the deny rules of the run.
 - Codex read runs keep the image generation tool. It was not tested.
 - Antigravity starts the MCP servers of a plugin in `.agents/plugins/` of the working folder, also in a read run (seen with 1.6.4). The deny rules refuse the calls. Nothing shows that they stop the start. Do not use a folder that you do not trust as `--cwd`.
 - Antigravity does not report a call that a deny rule refused: `denied_actions` is then empty.
+- ZCode read runs start your MCP servers and those of the ZCode plugins. The calls are refused, the start is not. ZCode also loads a `.env` file of the working folder. Do not use a folder that you do not trust as `--cwd`.
+- ZCode does not report refused calls: `denied_actions` is always empty.
+- ZCode has no option for the model. It uses the default model of its settings, and that provider gets the prompt and the files that the agent reads.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Codex as the caller runs the launcher outside the Codex sandbox, after your approval. The target then has the access that `--access` gives. The Codex sandbox does not limit it.
 - Codex read runs fail closed. `hd` lists the MCP servers first, with no model call. If the list fails, the run does not start. It also does not start when an MCP server that is on has a dot in its name: Codex cannot switch off such a server for one run.
@@ -117,7 +123,7 @@ When the value is `true`, look at the processes of your machine before you start
 ## Content from a source that you do not trust
 
 Do not put content from a source that you do not trust into a dispatch. This includes web pages, issue text, e-mail and files that others wrote.
-The target reads the prompt as an instruction. Read access limits what it can change. It does not limit what a hostile prompt can ask the agent to say, and the web search of Claude Code and Antigravity stays open.
+The target reads the prompt as an instruction. Read access limits what it can change. It does not limit what a hostile prompt can ask the agent to say, and the web search of Claude Code, Antigravity and ZCode stays open.
 Do not put secrets in a prompt. The target keeps its own session history.
 
 ## What the skill never does

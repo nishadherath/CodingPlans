@@ -23,6 +23,7 @@ let __ns_src_dispatch_resolve_mjs;
 let __ns_src_dispatch_harnesses_antigravity_mjs;
 let __ns_src_dispatch_harnesses_claude_mjs;
 let __ns_src_dispatch_harnesses_codex_mjs;
+let __ns_src_dispatch_harnesses_zcode_mjs;
 let __ns_src_dispatch_harnesses_index_mjs;
 let __ns_src_util_windows_tree_mjs;
 let __ns_src_util_exec_mjs;
@@ -727,6 +728,39 @@ function codexCandidates(env = process.env) {
 	return dedupe(found);
 }
 
+/**
+ * The way to start a ZCode program file: this Node program, with two variables set.
+ * An adapter cannot give variables to a run, so a one-line module sets them before
+ * the program starts. A value that the user has set stays.
+ *
+ *  - ZCODE_BUILTIN_PROVIDER_CONFIG_FILE: the copy of the program in the desktop app
+ *    looks for its provider list in a folder that the app does not have, and it
+ *    stops (0.18.4, 2026-12-27). The app itself gives the path in this variable.
+ *  - ZCODE_MODEL_RETRY_MAX_RETRIES: the program tries a refused request 11 times. At
+ *    a usage limit that takes about 6 minutes, and the caller then gets `timeout`
+ *    and not `usage-limit`. Three retries take about 15 seconds.
+ */
+function launchZcode(file) {
+	if (!/\.[cm]?js$/i.test(file)) return { command: file, prefixArgs: [] };
+	const values = { ZCODE_MODEL_RETRY_MAX_RETRIES: "3" };
+	const config = join(dirname(file), "..", "config", "provider", "zcode-builtin.json");
+	if (existsSync(config)) values.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE = config;
+	const code = `for(const[k,v]of Object.entries(${JSON.stringify(values)}))process.env[k]??=v`;
+	return { command: process.execPath, prefixArgs: [`--import=data:text/javascript,${encodeURIComponent(code)}`, file] };
+}
+
+/**
+ * ZCode has no program on PATH. The desktop app holds it at
+ * `%LOCALAPPDATA%\Programs\ZCode\resources\glm\zcode.cjs`. Only Windows was
+ * checked. On another system, HARNESS_DISPATCH_ZCODE_PATH names the file.
+ */
+function resolveZcode(env = process.env) {
+	if (!isWindows) return undefined;
+	const local = env.LOCALAPPDATA || join(homeOf(env), "AppData", "Local");
+	const file = join(local, "Programs", "ZCode", "resources", "glm", "zcode.cjs");
+	return existsSync(file) ? { ...launchZcode(file), via: "zcode-desktop" } : undefined;
+}
+
 /** Remove a candidate that has the same command and arguments as an earlier one. */
 function dedupe(candidates) {
 	const seen = new Set();
@@ -847,13 +881,15 @@ async function diagnose(adapter, env = process.env, { exec, versionCache = PROCE
 		if (!isAbsolute(override)) {
 			return { state: "usage", message: `${variable} must be an absolute path. Got a relative path.` };
 		}
-		if (!isExecutableFile(override)) {
+		// An adapter whose program is a script says how to start the file.
+		const launch = adapter.launch?.(override) ?? { command: override, prefixArgs: [] };
+		if (!existsSync(override) || !isExecutableFile(launch.command)) {
 			return { state: "not-installed", message: `${variable} names a file that does not exist or cannot run.` };
 		}
 		if (isWindows && /\.(?:cmd|bat)$/i.test(override)) {
 			return { state: "not-startable", message: `${variable} names a shell script. Name a real executable.` };
 		}
-		return { state: "ok", command: override, prefixArgs: [], via: "env" };
+		return { state: "ok", ...launch, via: "env" };
 	}
 
 	const candidates = adapter.candidates ? adapter.candidates(env) : [adapter.resolve(env)].filter(Boolean);
@@ -936,7 +972,7 @@ async function probeVersion(found, exec, versionArgs) {
 	const startable = result.code === 0;
 	return { startable, version: match ? match[1] : null, probe: startable ? "ok" : "failed" };
 }
-return { PROCESS_VERSION_CACHE, resolveAll, resolveNamed, codexCandidates, parseCmdShim, resolveNpmShims, resolveNpmShim, compareVersions, overrideName, diagnose, readVersion, PROBE_TIMEOUT_MS, PROBE_RETRY_TIMEOUT_MS };
+return { PROCESS_VERSION_CACHE, resolveAll, resolveNamed, codexCandidates, launchZcode, resolveZcode, parseCmdShim, resolveNpmShims, resolveNpmShim, compareVersions, overrideName, diagnose, readVersion, PROBE_TIMEOUT_MS, PROBE_RETRY_TIMEOUT_MS };
 })();
 
 // ======================================================================
@@ -944,31 +980,34 @@ return { PROCESS_VERSION_CACHE, resolveAll, resolveNamed, codexCandidates, parse
 __ns_src_dispatch_harnesses_antigravity_mjs = (() => {
 // Adapter: Google Antigravity (`agy`).
 //
-// Flags come from `agy --help` (1.5.13), read on 2026-11-20:
-//   -p <prompt>            print mode: one prompt, one run
-//   --output-format json   one JSON object on stdout
+// Flags come from `agy --help` (1.5.13 and 1.6.4), read on 2026-11-20 and 2026-12-27:
+//   --print ""             print mode. The text is empty: the prompt is on stdin
+//   --input-format stream-json   one JSON message for each line of stdin, one turn
+//                          for each message. It needs the output format below
+//   --output-format stream-json  one event for each line. The last one is `result`
 //   --print-timeout <d>    time limit of the run, a Go duration such as 600s
 //   --mode                 plan (advice only) | accept-edits (write)
 //   --settings <json|path> settings for this session only, never saved
 //   --conversation <id>    continue a conversation
 //   --json-schema <path>   JSON Schema (a path or the schema text)
-// The prompt is an argument of `-p`, so it is limited in length. A longer
-// prompt is refused. The `stream-json` mode would lift this limit. It is a
-// later extension.
+// The prompt is on stdin and not an argument of `-p`. So other programs do not see
+// it in the process list, and the command line length of Windows does not limit it.
+// `stream-json` input needs version 1.1.15 or later (change log of the program).
 //
-// Verified by live runs (H3): `-p` takes the prompt, `--conversation` resumes,
-// `--json-schema` fills `structured_output`, and `--mode accept-edits` writes.
+// Verified by live runs: `--conversation` resumes, `--json-schema` fills
+// `structured_output`, and `--mode accept-edits` writes (H3). With the prompt on
+// stdin, read access, resume and schema gave the same result object, and a prompt
+// of 28,713 characters arrived complete (1.6.4, 2026-12-27).
 //
 // `agy` installs to %LOCALAPPDATA%\agy\bin and may be missing from PATH in a
 // shell that started before the install.
 
 
 const { DispatchError } = __ns_src_dispatch_envelope_mjs;
-const { deniedActions, failureCode, parseJsonLoose, pickNumber, pickString, tailText } = __ns_src_dispatch_parse_mjs;
+const { deniedActions, failureCode, parseJsonLines, parseJsonLoose, pickNumber, pickString, tailText } = __ns_src_dispatch_parse_mjs;
 const { EFFORTS } = __ns_src_dispatch_request_mjs;
 const { resolveNamed } = __ns_src_dispatch_resolve_mjs;
 
-const MAX_PROMPT_CHARS = 24000;
 // Read access is "--mode plan" plus session deny rules for each action that can
 // change or send something. Live evidence (H3, version 1.5.13, 2026-11-20):
 //  - Plan mode alone is advice to the model. A forceful prompt ran `npm test`
@@ -994,6 +1033,10 @@ const MAX_PROMPT_CHARS = 24000;
 //    call reached these two rules: the MCP rule stopped the browser before.
 //  - "unsandboxed(*)" is not here: the program ignores it as an invalid rule, and
 //    "command(*)" covers it.
+//  - NOT covered: the tools `list_resources` and `read_resource` read a resource of
+//    an MCP server of the user, and "mcp(*)" does not stop them. No rule name that
+//    was tried does. `toolPermission: "strict"` does not help: it refuses
+//    `read_file` too, also with an allow rule. See docs/safety.md.
 // So a read run can read and search files. It cannot run a command, write a file
 // or call an MCP tool. The `search_web` tool stays: no permission action covers it.
 // "--settings" is for the session only and is not saved.
@@ -1016,29 +1059,24 @@ const adapter = {
 	buildInvocation(request) {
 		const modeArgs = MODE_ARGS[request.access];
 		if (!modeArgs) throw new DispatchError("usage", `Unknown access mode "${request.access}".`);
-		if (request.prompt.length > MAX_PROMPT_CHARS) {
-			throw new DispatchError(
-				"prompt-too-long",
-				`The prompt has ${request.prompt.length} characters. The limit for Antigravity is ${MAX_PROMPT_CHARS}. Write a shorter brief and name files to read.`,
-			);
-		}
-		const args = ["-p", request.prompt, "--output-format", "json", "--print-timeout", `${request.timeoutSec}s`];
+		const args = ["--print", "", "--input-format", "stream-json", "--output-format", "stream-json", "--print-timeout", `${request.timeoutSec}s`];
 		if (request.model) args.push("--model", request.model);
 		if (request.effort) args.push("--effort", request.effort);
 		args.push(...modeArgs);
 		if (request.resume) args.push("--conversation", request.resume);
 		if (request.schema) args.push("--json-schema", request.schema.path);
-		return { args, stdin: null, tempFiles: [] };
+		const message = { event: "user", message: { content: request.prompt } };
+		return { args, stdin: `${JSON.stringify(message)}\n`, tempFiles: [] };
 	},
 
 	parseOutput(result, ctx) {
-		const object = parseJsonLoose(result.stdout);
-		if (!object || Array.isArray(object)) {
+		const object = resultObject(result.stdout);
+		if (!object) {
 			const text = `${result.stderr}\n${result.stdout}`;
 			if (result.code !== 0) {
 				return failure(failureCode(text), `Antigravity exited with code ${result.code}. ${tailText(text)}`);
 			}
-			return failure("bad-output", "Antigravity did not print one JSON object on stdout.");
+			return failure("bad-output", "Antigravity did not print a result on stdout.");
 		}
 
 		// After a resume, the program repeats the structured output of an earlier turn
@@ -1109,10 +1147,22 @@ const adapter = {
 	},
 };
 
+/**
+ * The result of a run: the `result` of the last `result` event. The same object
+ * without an event around it is the output of `--output-format json`.
+ * A stream that stopped early has no result. Then no other event may take its place.
+ */
+function resultObject(stdout) {
+	const event = parseJsonLines(stdout).findLast((line) => line.event === "result");
+	if (event) return event.result ?? null;
+	const object = parseJsonLoose(stdout);
+	return object && !Array.isArray(object) && !object.event ? object : null;
+}
+
 function failure(code, message) {
 	return { ok: false, text: "", session_id: null, usage: null, structured: null, cost_usd: null, model: null, error: { code, message } };
 }
-return { MAX_PROMPT_CHARS, READ_SETTINGS, default: adapter };
+return { READ_SETTINGS, default: adapter };
 })();
 
 // ======================================================================
@@ -1520,6 +1570,161 @@ return { default: adapter };
 })();
 
 // ======================================================================
+// src/dispatch/harnesses/zcode.mjs
+__ns_src_dispatch_harnesses_zcode_mjs = (() => {
+// Adapter: ZCode (Z.AI). The program is `zcode.cjs` inside the desktop app.
+//
+// Flags come from `zcode --help` (0.18.4), read on 2026-12-27, and from the
+// program file of that version:
+//   --prompt <text>        one prompt, one run, no screen
+//   --json                 one JSON object on stdout, only after a good run
+//   --mode                 plan | build | edit | yolo | guarded. The default of
+//                          --prompt is YOLO, so the mode is always passed.
+//   --disallowed-tools     whole tools that this run does not have
+//   --workflow-mode        disabled | onDemand | alwaysOn
+//   --resume <sess_...>    continue a session
+// There is no flag for the model, the effort, a JSON Schema or a cost cap. ZCode
+// uses the default model of its own settings.
+//
+// The prompt is an argument, so it is limited in length, like Antigravity.
+
+const { DispatchError } = __ns_src_dispatch_envelope_mjs;
+const { failureCode, parseJsonLoose, pickNumber, pickString, tailText } = __ns_src_dispatch_parse_mjs;
+const { launchZcode, resolveZcode } = __ns_src_dispatch_resolve_mjs;
+
+const MAX_PROMPT_CHARS = 24000;
+
+// Read access has two barriers. ZCode has no allow list of tools on the command line.
+//  1. "--mode plan" is a rule of the program and not advice to the model: it
+//     refuses each tool that does not declare itself read-only, also a new tool of
+//     a later version. An allow rule of the user or the project does not change
+//     that. An MCP tool asks for permission, nobody answers, and it is refused,
+//     also when the server declares the tool read-only.
+//  2. The tools below are removed, because plan mode alone leaves too much:
+//     - Bash stays, for commands that the program classifies as read-only. A
+//       classifier can be wrong. Without Bash, ZCode gives Glob and Grep instead.
+//     - Agent stays. The sub-agent has plan mode too (tested with a definition that
+//       asks for `bypassPermissions`), but a task for a read run needs none.
+//     - WebFetch can send data out in a URL.
+//     - The session tools read other sessions of the user, and can start one.
+//     - ExitPlanMode and AskUserQuestion wait for a person. A headless run ends
+//       there with no answer.
+//     - Skill loads instructions that name the removed tools.
+// The names come from the tool list of a real request, and from the program file.
+// A name that does not exist is ignored, so an old name does no harm.
+const READ_REMOVED_TOOLS = [
+	"Bash", "Write", "Edit", "ApplyPatch",
+	"Agent", "Task", "Skill", "WebFetch",
+	"AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
+	"SendMessage", "TaskStop", "TaskOutput",
+	"ListSessions", "ReadSession", "ReadSessionContext", "CreateSession", "ForkSession", "SendToSession", "WaitSessions", "InterruptSession", "RenameSession",
+	"ListModels", "SearchPlugins", "SuggestPluginInstall", "DeferredToolCall",
+	"mcp__node_repl__js", "mcp__node_repl__js_reset", "mcp__node_repl__js_add_node_module_dir",
+];
+
+// Write access is "edit": file edits work, and a call that needs approval (a shell
+// command with an effect) is refused, because nobody can answer. "yolo" and
+// "guarded" skip the approvals, so they are bypass modes and are never passed.
+const MODE_ARGS = {
+	read: ["--mode", "plan", `--disallowed-tools=${READ_REMOVED_TOOLS.join(",")}`],
+	write: ["--mode", "edit", "--disallowed-tools=AskUserQuestion,EnterPlanMode,ExitPlanMode"],
+};
+
+const adapter = {
+	id: "zcode",
+	name: "ZCode",
+	cli: "zcode",
+	capabilities: { resume: true, schema: false, maxCost: false, models: false, efforts: [] },
+
+	resolve(env) {
+		return resolveZcode(env);
+	},
+
+	// The override names `zcode.cjs`, which is a script and not an executable.
+	launch: launchZcode,
+
+	buildInvocation(request) {
+		const modeArgs = MODE_ARGS[request.access];
+		if (!modeArgs) throw new DispatchError("usage", `Unknown access mode "${request.access}".`);
+		// A model that is silently ignored is worse than none.
+		if (request.model) {
+			throw new DispatchError("usage", "ZCode has no option for the model of one run. Remove --model. ZCode uses the default model of its settings.");
+		}
+		if (request.prompt.length > MAX_PROMPT_CHARS) {
+			throw new DispatchError(
+				"prompt-too-long",
+				`The prompt has ${request.prompt.length} characters. The limit for ZCode is ${MAX_PROMPT_CHARS}. Write a shorter brief and name files to read.`,
+			);
+		}
+		// ZCode runs a prompt that starts with "/" as a command (/logout, /skill). A
+		// prompt of `hd` is text for the model, so a word goes in front of it.
+		const prompt = /^\s*\//.test(request.prompt) ? `Task: ${request.prompt}` : request.prompt;
+		// "disabled" is the default today. It is passed because a headless run
+		// approves a workflow by itself, and the agents of a workflow run in "yolo".
+		const args = ["--json", "--workflow-mode", "disabled", ...modeArgs];
+		if (request.resume) args.push("--resume", request.resume);
+		// One argument with "=": a prompt that starts with "-" is then not an option.
+		args.push(`--prompt=${prompt}`);
+		return { args, stdin: null, tempFiles: [] };
+	},
+
+	parseOutput(result) {
+		const object = parseJsonLoose(result.stdout);
+		// A failed run prints `Error: ...` on stderr, exit code 1, and no JSON.
+		if (result.code !== 0 || !object || Array.isArray(object)) {
+			if (result.code !== 0) {
+				const text = errorText(result.stderr);
+				// Without an account and without a model service, ZCode has no model to use.
+				if (/Select a model before/i.test(text)) {
+					return failure("not-authenticated", "ZCode has no model to use. Sign in to the ZCode app, or choose a default model there.");
+				}
+				return failure(failureCode(text), `ZCode exited with code ${result.code}. ${tailText(text)}`);
+			}
+			return failure("bad-output", "ZCode did not print one JSON object on stdout.");
+		}
+		const usage = object.usage ?? {};
+		const common = {
+			session_id: pickString(object.sessionId),
+			model: null,
+			cost_usd: null,
+			usage: {
+				input_tokens: pickNumber(usage.inputTokens),
+				output_tokens: pickNumber(usage.outputTokens),
+				cache_read_tokens: pickNumber(usage.cacheReadTokens),
+				cache_write_tokens: pickNumber(usage.cacheWriteTokens),
+				reasoning_tokens: pickNumber(usage.reasoningTokens),
+				total_tokens: pickNumber(usage.totalTokens),
+			},
+		};
+		const text = pickString(object.response);
+		if (text === null) return { ...failure("bad-output", "The ZCode result has no response."), ...common };
+		return { ok: true, text: text.trimEnd(), structured: null, error: null, ...common };
+	},
+
+	// `zcode --help` shows no sign-in status command. `hd doctor` reports "unknown".
+	authCheck: null,
+};
+
+/**
+ * The lines of stderr that say why a run failed.
+ *
+ * For a refused model request, ZCode prints a dump of the whole error object. The
+ * dump holds a device id and stack lines, so only the first line of the error, the
+ * HTTP status and the final `Error:` line go on. Without them, the text stays whole.
+ */
+function errorText(stderr) {
+	const lines = String(stderr ?? "").split(/\r?\n/);
+	const kept = lines.filter((line) => /^\w*Error\b[^:]*: /.test(line) || /^\s+statusCode: \d+/.test(line));
+	return kept.length > 0 ? [...new Set(kept)].join("\n") : lines.join("\n");
+}
+
+function failure(code, message) {
+	return { ok: false, text: "", session_id: null, usage: null, structured: null, cost_usd: null, model: null, error: { code, message } };
+}
+return { MAX_PROMPT_CHARS, READ_REMOVED_TOOLS, default: adapter };
+})();
+
+// ======================================================================
 // src/dispatch/harnesses/index.mjs
 __ns_src_dispatch_harnesses_index_mjs = (() => {
 // The registry of dispatch targets.
@@ -1529,8 +1734,9 @@ __ns_src_dispatch_harnesses_index_mjs = (() => {
 const antigravity = __ns_src_dispatch_harnesses_antigravity_mjs.default;
 const claude = __ns_src_dispatch_harnesses_claude_mjs.default;
 const codex = __ns_src_dispatch_harnesses_codex_mjs.default;
+const zcode = __ns_src_dispatch_harnesses_zcode_mjs.default;
 
-const HARNESSES = [claude, codex, antigravity];
+const HARNESSES = [claude, codex, antigravity, zcode];
 
 const TARGET_IDS = HARNESSES.map((harness) => harness.id);
 
@@ -2523,6 +2729,9 @@ const PROVED = {
 	claude: { version: "2.1.354", date: "2026-12-27" },
 	codex: { version: "0.179.0", date: "2026-12-27" },
 	antigravity: { version: "1.6.4", date: "2026-12-27" },
+	// By hand and not by the script: the model of ZCode obeys plan mode and often does
+	// not try to write (docs/handoffs/2026-12-27-zcode-and-antigravity.md, runs 8 and 9).
+	zcode: { version: "0.18.4", date: "2026-12-27" },
 };
 
 /**
@@ -2813,7 +3022,7 @@ async function runTask(request, deps, run) {
 	// A cap that is silently ignored is worse than none.
 	if (request.maxCostUsd && !caps.maxCost) return fail("usage", `${adapter.name} cannot enforce a cost cap. Remove --max-cost, or use --to claude.`);
 	if (request.effort && !caps.efforts.includes(request.effort)) {
-		return fail("usage", `${adapter.name} accepts these effort levels: ${caps.efforts.join(", ")}.`);
+		return fail("usage", caps.efforts.length > 0 ? `${adapter.name} accepts these effort levels: ${caps.efforts.join(", ")}.` : `${adapter.name} has no option for the effort. Remove --effort.`);
 	}
 	if (!deps.isDirectory(request.cwd)) return fail("usage", `The working directory does not exist: ${request.cwd}`);
 

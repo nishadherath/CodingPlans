@@ -30,9 +30,9 @@ npx --allow-git=all --yes github:nishadherath/CodingPlans#v0.6.0 <command> ...  
 | `hd --version` | Print the version (`0.5.0`). | No |
 | `hd usage` | Totals of past runs, by target and model. See [the use record](#the-use-record). | No |
 
-Target ids: `claude`, `codex`, `antigravity`.
+Target ids: `claude`, `codex`, `antigravity`, `zcode`.
 
-`doctor` sets `authenticated` to `true`, `false` or `null`. `null` means that the target has no sign-in check. Antigravity has none, so its value is `null`.
+`doctor` sets `authenticated` to `true`, `false` or `null`. `null` means that the target has no sign-in check. Antigravity and ZCode have none, so their value is `null`.
 `proof` says if a live run proved the read access of the installed version: `{ "version", "date", "matches" }`. `matches` is `true` for the same version, `false` for another version or a target with no proof, and `null` when the installed version is not known. A `false` adds a note. It does not change `ok` or the exit code. It is not an error: it means that nobody tested this version.
 The exit code of `doctor` follows the worst target: 3 when a target is not available, 1 when a target is not signed in or too slow to answer, else 0.
 
@@ -71,7 +71,7 @@ After a timeout, `hd` needs about 3 seconds to stop the target, and at most abou
 
 `--max-cost <usd>` asks Claude Code to stop when the run has spent this amount. The value is a positive decimal number, for example `0.5`.
 `hd` passes it to Claude Code as `--max-budget-usd`. The run can cost more than the cap, because Claude Code tests the cap between model calls. Do not use the cap as a hard limit.
-Codex and Antigravity have no such control. `--max-cost` with one of them is `usage` (exit 2), and no program starts.
+Codex, Antigravity and ZCode have no such control. `--max-cost` with one of them is `usage` (exit 2), and no program starts.
 When Claude Code stops at the cap, `ok` is `false`, `error.code` is `target-error`, and the message names the cap.
 Claude Code prints no answer text when it stops at the cap. So `text` is empty.
 The task can be incomplete. With `--access write`, files that the run changed stay changed: look at them before you run the task again. Raise the cap, or make the task smaller.
@@ -90,7 +90,9 @@ Use one of three ways. Do not combine `--prompt` and `--prompt-file`.
 3. Stdin, when you give neither flag and pipe text to `hd`.
 
 With no flag and no piped text, `hd` stops with `usage`. An empty prompt is also `usage`.
-Antigravity takes the prompt as a command line argument. It limits the prompt to 24,000 characters. A longer prompt gives `prompt-too-long`.
+`hd` gives the prompt to Claude Code, Codex and Antigravity on stdin. ZCode takes the prompt as a command line argument, so other programs of your user can see it. `hd` limits the prompt for ZCode to 24,000 characters. A longer prompt gives `prompt-too-long`.
+
+ZCode has no option for the model, the effort or a JSON Schema. `--model`, `--effort` and `--schema` with it are `usage` (exit 2), and no program starts. ZCode uses the default model of its own settings. That can be a provider with an API key that you pay for each token. Look at the default model in the ZCode app before the first dispatch.
 A very long prompt or schema can also exceed the command line limit of the operating system. That gives `prompt-too-long` too.
 
 ## One example for each target
@@ -205,7 +207,7 @@ By default the target gets each environment variable of the caller. This include
 `--env base` gives the target only what a program needs to start and to find its sign-in: system folders, the user profile, locale, terminal, certificate paths, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the `HARNESS_DISPATCH_*` variables.
 `--env base,HTTPS_PROXY,MY_NAME` adds names. Give names only, with no value. A name that does not exist is ignored.
 Add the proxy variables on a machine behind a proxy. Add the key variable when a target signs in with a key, for example `ANTHROPIC_API_KEY`.
-Test it first, with no model call: `hd doctor --to <id> --env base`. Antigravity has no sign-in check: use a short task.
+Test it first, with no model call: `hd doctor --to <id> --env base`. Antigravity and ZCode have no sign-in check: use a short task.
 
 ## Environment variables
 

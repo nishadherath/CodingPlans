@@ -1,7 +1,7 @@
 # harness-dispatch
 
 `harness-dispatch` is a skill for coding agents. An agent in one harness runs one script and sends a task to a different coding agent CLI. The script returns one JSON result.
-The targets are Claude Code, OpenAI Codex and Google Antigravity. The script has no dependencies and needs Node 22 or later.
+The targets are Claude Code, OpenAI Codex, Google Antigravity and ZCode. The script has no dependencies and needs Node 22 or later.
 This repository does not install the skill on its own. You run the installer yourself ([Install](#install)).
 
 ## Who it is for
@@ -110,7 +110,7 @@ Step 3. Read the result. The script prints one JSON object on `stdout`.
 
 | Flag | Use |
 |---|---|
-| `--to claude`, `--to codex`, `--to antigravity` | Select the target |
+| `--to claude`, `--to codex`, `--to antigravity`, `--to zcode` | Select the target |
 | `--prompt "<text>"` or `--prompt-file <path>` | Give the task. With neither flag, the script reads the task from `stdin`. |
 | `--model <id>` and `--effort <level>` | Select the model and the effort. `hd models --to antigravity` lists the Antigravity models. |
 | `--access write` | Let the target change files. The default is `read`. |
@@ -142,20 +142,21 @@ The skill is free, under the Apache-2.0 licence. It has no server and no account
 
 ## What is proved, and what is not
 
-- **Proved by live runs, on Windows 11 only** (2026-12-27): each target answers a task, resumes a session, returns JSON by a schema, writes with `--access write`, and does not write in a read run. The table below gives the versions.
+- **Proved by live runs, on Windows 11 only** (2026-12-27): each target answers a task, resumes a session, returns JSON by a schema (not ZCode), writes with `--access write`, and does not write in a read run. The table below gives the versions.
 - **Proved with fake targets only:** the test suite passes on Linux and macOS. No live run was made there.
 - **Not proved:** a later version of a target. A vendor update can change what the access flags do. A read mapping failed this way before: versions up to 0.4.1 let an Antigravity read run write files ([changelog](CHANGELOG.md)).
 - Read access limits what the target can change. It does not stop a hostile text in a prompt from steering the answer, or from using the web search where the target keeps it.
 
 ## Targets and callers
 
-Proof state on 2026-12-27 for the targets (Claude Code 2.1.354, Codex 0.179.0, Antigravity 1.6.4) and on 2026-11-21 for the callers. All live runs were on Windows 11.
+Proof state on 2026-12-27 for the targets (Claude Code 2.1.354, Codex 0.179.0, Antigravity 1.6.4, ZCode 0.18.4) and on 2026-11-21 for the callers. All live runs were on Windows 11.
 
 | Role | Harness | State |
 |---|---|---|
 | Target | Claude Code | Dispatch, `--resume`, `--schema`, `--access write` and enforced read access: proved by live runs. |
 | Target | OpenAI Codex | The same five items: proved. A schema run gave a valid `structured` object, but the cheap test model gave a wrong answer text. |
 | Target | Google Antigravity | The same five items: proved. |
+| Target | ZCode | Dispatch, `--resume`, `--access write` and enforced read access: proved by live runs. No `--schema`, `--model` or `--effort`: it uses the default model of its own settings. Windows only. |
 | Caller | Claude Code desktop | Proved. |
 | Caller | Claude Code CLI | Proved. It needs the allow rule `Bash(node:*)`. |
 | Caller | Antigravity | Proved. It needs the allow rule `command(node)`. |
@@ -166,8 +167,10 @@ The installer has four skill folders. They serve seven harnesses ([docs/install.
 
 ## Known limits
 
-- Antigravity and Claude Code read runs keep the web search. Codex read runs keep the image generation tool.
+- Antigravity, Claude Code and ZCode read runs keep the web search. Codex read runs keep the image generation tool.
 - Antigravity starts the MCP servers of a plugin in the working folder, also in a read run. Do not use a folder that you do not trust.
+- An Antigravity read run can read the resources of your MCP servers. No permission rule stops it.
+- ZCode with write access can write outside the working folder.
 - Claude Code in write mode refuses each shell command that needs approval.
 - Live runs were made on Windows 11 only. The test suite passes on Linux and macOS too, with fake targets.
 - The Codex CLI must be recent. Version 0.154.0 was rejected by the service.

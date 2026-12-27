@@ -11,7 +11,7 @@ Run `hd doctor` to see if a target is installed, startable and signed in. It sta
 | `error.code` | Exit | Cause | Action |
 |---|---|---|---|
 | `usage` | 2 | A flag is wrong or missing, the prompt is empty, the schema file is not valid JSON, `--cwd` does not exist, the target cannot do what you asked (for example `--resume`), or a path variable is relative or has quotes. | Read `error.message`. Correct the command. |
-| `prompt-too-long` | 2 | The prompt is over 24,000 characters (Antigravity), or the command line is too long for the operating system. | Write a shorter brief. Put long text in files that the target can read from `--cwd`. A big `--schema` can also cause it. |
+| `prompt-too-long` | 2 | The prompt is over 24,000 characters (ZCode), or the command line is too long for the operating system. | Write a shorter brief. Put long text in files that the target can read from `--cwd`. A big `--schema` can also cause it. |
 | `not-installed` | 3 | `hd` cannot find the program of the target, or `HARNESS_DISPATCH_<ID>_PATH` names a file that does not exist. | Install the target CLI. Run `hd list`. Set the path variable to an absolute path. |
 | `not-startable` | 3 | The program exists but cannot start. Example: only an npm shim exists, which `hd` cannot start without a shell. The path variable names a script. | Install a real executable, or set `HARNESS_DISPATCH_<ID>_PATH` to one. |
 | `depth-exceeded` | 4 | You are inside a dispatched agent. A dispatched agent cannot dispatch. | Do the task in this agent. To allow more depth, the operator sets `HARNESS_DISPATCH_MAX_DEPTH`. |
@@ -33,7 +33,7 @@ If `hd` chose an old copy, update Codex, or set `HARNESS_DISPATCH_CODEX_PATH` to
 ## A target is not signed in
 
 Run `hd doctor --to <id>`. When `authenticated` is `false`, sign in with the CLI of the target, in a terminal. `hd` does not do this for you.
-Antigravity has no sign-in check. `doctor` shows `authenticated: null`. Run a short task to find out.
+Antigravity and ZCode have no sign-in check. `doctor` shows `authenticated: null`. Run a short task to find out.
 
 ## A usage limit
 
