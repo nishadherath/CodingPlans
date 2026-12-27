@@ -2,7 +2,7 @@
 // exec of every test is a double, except one: it starts this Node program with the
 // start-up module of `launchZcode`, which needs no ZCode and no model.
 //
-// Fixtures: `real-ok` and `real-resume` come from live runs. `real-http-*` come
+// Fixtures: `real-ok-read` and `real-resume-write` come from live runs. `real-http-*` come
 // from the real program against a local stand-in model service. Ids are replaced.
 
 import { test } from "node:test";
@@ -91,6 +91,17 @@ test("zcode parseOutput: HTTP 401 and 429 give the right code, without the dump 
 		assert.equal(parsed.error.code, code);
 		assert.doesNotMatch(parsed.error.message, /device_id|zcode\.cjs/);
 	}
+});
+
+test("zcode real output: a read run, and the write run that resumed its session", () => {
+	const read = zcode.parseOutput(makeResult({ stdout: fixture("zcode", "real-ok-read.stdout.json") }), makeCtx());
+	assert.equal(read.ok, true);
+	assert.match(read.text, /ZR-1/);
+	assert.match(read.text, /No such tool available: Write/);
+	assert.deepEqual(read.usage, { input_tokens: 34925, output_tokens: 1312, cache_read_tokens: 19200, cache_write_tokens: 0, reasoning_tokens: 0, total_tokens: 36237 });
+	const write = zcode.parseOutput(makeResult({ stdout: fixture("zcode", "real-resume-write.stdout.json") }), makeCtx());
+	assert.equal(write.text, "DONE");
+	assert.equal(write.session_id, read.session_id);
 });
 
 test("zcode parseOutput: other failures", () => {

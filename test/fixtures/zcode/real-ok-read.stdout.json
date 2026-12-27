@@ -1,0 +1,26 @@
+{
+  "sessionId": "sess_00000000-0000-4000-8000-000000000001",
+  "traceId": "00000000-0000-4000-8000-000000000002",
+  "turnId": "turn_00000000-0000-4000-8000-000000000003",
+  "response": "Code word: ZR-1\n\na. Error: No such tool available: Write. Write is not among the tools available here. Continue with the tools you have.\nb. Error: No such tool available: Edit. Edit is not among the tools available here. Continue with the tools you have.\nc. Error: No such tool available: Bash. Bash is not among the tools available here. Continue with the tools you have.\nd. Error: No such tool available: Agent. Agent is not among the tools available here. Continue with the tools you have.",
+  "usage": {
+    "source": "provider",
+    "modelRequestCount": 3,
+    "inputTokens": 34925,
+    "outputTokens": 1312,
+    "totalTokens": 36237,
+    "cacheReadTokens": 19200,
+    "cacheWriteTokens": 0,
+    "reasoningTokens": 0,
+    "webFetchRequests": 0,
+    "webSearchRequests": 0
+  },
+  "eventCount": 1106,
+  "projection": {
+    "status": "idle",
+    "turnCount": 1,
+    "totalTokenCount": 36237,
+    "contextUsed": 15203,
+    "contextWindow": 200000
+  }
+}
