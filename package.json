@@ -2,38 +2,34 @@
   "name": "harness-dispatch",
   "version": "0.5.0",
   "private": true,
-  "description": "harness-dispatch: a portable skill that sends a task from one coding agent CLI to another (Claude Code, OpenAI Codex, Google Antigravity) and returns one JSON result. Also holds the legacy Cline provider repair tool.",
+  "description": "A skill and a command (hd) that send a task from one coding agent CLI to another (Claude Code, OpenAI Codex, Google Antigravity) and return one JSON result.",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "bin": {
-    "coding-plans": "./bin/coding-plans.mjs",
-    "harness-dispatch": "./bin/harness-dispatch.mjs"
-  },
-  "main": "./src/index.mjs",
-  "exports": {
-    ".": "./src/index.mjs"
+    "harness-dispatch": "./bin/harness-dispatch.mjs",
+    "harness-dispatch-install": "./bin/harness-dispatch-install.mjs"
   },
   "files": [
     "bin",
     "src",
     "skill",
     "scripts/install-skill.mjs",
-    "README.md",
+    "docs/install.md",
+    "docs/usage.md",
+    "docs/safety.md",
+    "docs/troubleshooting.md",
     "CHANGELOG.md",
-    "docs",
-    "LICENSE"
+    "SECURITY.md"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs test/dispatch/*.test.mjs",
     "check:bundles": "node scripts/build-dist.mjs --check",
     "test:quiet": "node --test --test-reporter=dot test/*.test.mjs test/dispatch/*.test.mjs",
-    "test:live": "node --test --test-concurrency=1 test/live.test.mjs",
     "build:dist": "node scripts/build-dist.mjs",
-    "hd": "node bin/harness-dispatch.mjs",
-    "doctor": "node bin/coding-plans.mjs doctor"
+    "hd": "node bin/harness-dispatch.mjs"
   },
   "keywords": [
     "harness-dispatch",
@@ -44,8 +40,6 @@
     "codex",
     "antigravity",
     "dispatch",
-    "cli",
-    "cline",
-    "legacy"
+    "cli"
   ]
 }

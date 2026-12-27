@@ -213,7 +213,6 @@ test("the handlers exist only while the task of the entry point runs", async () 
 	const imported = spawnSync(node, ["--input-type=module", "-e", `
 		await import(${JSON.stringify(execUrl)});
 		await import(${JSON.stringify(pathToFileURL(join(repoRoot, "src", "dispatch", "cli.mjs")).href)});
-		await import(${JSON.stringify(pathToFileURL(join(repoRoot, "src", "index.mjs")).href)});
 		console.log(${JSON.stringify(STOP_SIGNALS)}.map((name) => process.listenerCount(name)).join());`], { encoding: "utf8" });
 	assert.equal(imported.stdout.trim(), "0,0,0", imported.stderr);
 
