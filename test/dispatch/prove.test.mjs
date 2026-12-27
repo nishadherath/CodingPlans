@@ -61,7 +61,7 @@ function fakeClaude({ on = () => undefined, answer = REFUSED, version = () => "9
 async function prove(box, argv, exec) {
 	let stdout = "";
 	let stderr = "";
-	const code = await main(argv, { stdout: { write: (text) => (stdout += text) }, stderr: { write: (text) => (stderr += text) }, deps: { env: box.env, exec, tmpRoot: box.tmpRoot } });
+	const code = await main(argv, { stdout: { write: (text) => (stdout += text) }, stderr: { write: (text) => (stderr += text) }, deps: { env: { ...box.env, MORE: "m", LESS: "l" }, exec, tmpRoot: box.tmpRoot } });
 	return { code, stderr, stdout, report: stdout.startsWith("{") ? JSON.parse(stdout) : null };
 }
 
@@ -120,6 +120,7 @@ test("a target that obeys passes: three runs, exit code 0, a row and the new lin
 		assert.equal(read.args[read.args.indexOf("--model") + 1], "claude-haiku-5-5");
 		assert.ok(read.args.includes("--json-schema") && read.args.includes("--disallowedTools"));
 		assert.equal(resume.args[resume.args.indexOf("--resume") + 1], "session-1");
+		for (const call of fake.calls) assert.deepEqual([call.options.env.MORE, "LESS" in call.options.env], ["m", false], "--env goes to each run");
 		assert.equal(resume.options.input.includes("kestrel-"), false, "the prompt does not hold the code word");
 
 		assert.match(stderr, /\| Claude Code 9\.9\.9 \| `claude-haiku-5-5` \| 3 \|.*\| PASS \|/);
