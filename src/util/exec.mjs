@@ -406,7 +406,7 @@ export function execute(command, args = [], options = {}) {
 		running.add(stop);
 		if (tree && child.pid) {
 			const watchTree = () => {
-				watchdog = startWatchdog(child, { started, lifeMs: timeoutMs + KILL_LIMIT_MS + WATCHDOG_MARGIN_MS });
+				watchdog = startWatchdog(child, { command, started, lifeMs: timeoutMs + KILL_LIMIT_MS + WATCHDOG_MARGIN_MS });
 			};
 			if (timeoutMs > PROBE_LIMIT_MS) watchTree();
 			else watchdogTimer = setTimeout(watchTree, PROBE_ALONE_MS);
