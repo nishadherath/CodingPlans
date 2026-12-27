@@ -1,0 +1,296 @@
+{
+  "schema": 1,
+  "task": "Resolve the open work of STATUS.md, as release 0.6.0",
+  "created": "2026-12-27",
+  "repository": true,
+  "integration_branch": "claude/open-work",
+  "panel": [
+    {
+      "field": "process control",
+      "risk": "the helpers of a target run on when the caller kills hd",
+      "split": "a watchdog process in src/util only; no other piece touches the runner",
+      "proof": "hd is killed hard, and no process of the target is left, on Windows and on Linux"
+    },
+    {
+      "field": "agent sandbox security",
+      "risk": "a new target ships with a read mode that can write",
+      "split": "the ZCode adapter and all harness files in one piece, with its own live runs",
+      "proof": "a forced write prompt leaves no file, and a stand-in MCP server writes no marker"
+    },
+    {
+      "field": "evaluation",
+      "risk": "a proof that decays with the next vendor update and nobody sees it",
+      "split": "the check script, the table of proved versions and the doctor note in one piece",
+      "proof": "a fake target that writes a file makes the script fail"
+    },
+    {
+      "field": "open source product",
+      "risk": "a stranger installs it and trusts more than is proved",
+      "split": "removal of the legacy tool, simple install and public documents in one piece",
+      "proof": "a fresh clone installs into a temporary home and passes the tests with one product"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "Windows: the helpers of a native target stop when a caller stops hd. The same for SIGKILL on POSIX"
+    },
+    {
+      "id": "R2",
+      "text": "ZCode is a dispatch target with proved read access, or the record shows why it cannot be"
+    },
+    {
+      "id": "R3",
+      "text": "OpenCode as a target: a free check decides, and the record closes the row. Cline is not a target (operator)"
+    },
+    {
+      "id": "R4",
+      "text": "Antigravity: does read_resource read a resource, and can a rule stop it"
+    },
+    {
+      "id": "R5",
+      "text": "Antigravity stream-json input: no prompt limit and no prompt on the command line, or a record why not"
+    },
+    {
+      "id": "R6",
+      "text": "A script repeats the live proofs for each target, off by default (stage P3)"
+    },
+    {
+      "id": "R7",
+      "text": "A table of proved versions, and hd doctor names a target whose version is not proved"
+    },
+    {
+      "id": "R8",
+      "text": "A live run shows a refused second dispatch from inside a target (F6)"
+    },
+    {
+      "id": "R9",
+      "text": "An option limits the environment of the target (F7)"
+    },
+    {
+      "id": "R10",
+      "text": "The legacy tool is complete on the branch legacy-cline-providers and is gone from main (decision B, option 2)"
+    },
+    {
+      "id": "R11",
+      "text": "Decision A is other people too: simple install, support and security documents, honest limits"
+    },
+    {
+      "id": "R12",
+      "text": "The Antigravity allow rule names only the installed script (decision D). The Claude Code line is given to the operator"
+    },
+    {
+      "id": "R13",
+      "text": "Decided rows leave the open work: prompt audit, decision G, decision C (option 2), job mode (not built)"
+    }
+  ],
+  "pieces": [
+    {
+      "id": "W",
+      "title": "Watchdog: no helper survives a killed hd",
+      "row": 3,
+      "class": "opus",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "covers": [
+        "R1"
+      ],
+      "needs": [],
+      "writes": [
+        "src/util/exec.mjs",
+        "src/util/windows-tree.mjs",
+        "src/util/watchdog.mjs",
+        "test/dispatch/exec.test.mjs",
+        "test/dispatch/signals.test.mjs",
+        "test/dispatch/watchdog.test.mjs",
+        "docs/handoffs/2026-12-27-watchdog.md"
+      ],
+      "uses": [],
+      "oracle": "node --test test/dispatch/exec.test.mjs test/dispatch/signals.test.mjs test/dispatch/watchdog.test.mjs",
+      "savepoints": [
+        "the failing tests",
+        "the oracle passes on Windows",
+        "the oracle passes on Linux"
+      ],
+      "branch": "claude/open-work-w",
+      "turns": 45,
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "todo",
+      "restarts": 0
+    },
+    {
+      "id": "C",
+      "title": "Check script, proved versions, limited environment",
+      "row": 3,
+      "class": "opus",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "covers": [
+        "R6",
+        "R7",
+        "R8",
+        "R9"
+      ],
+      "needs": [],
+      "writes": [
+        "scripts/prove.mjs",
+        "src/dispatch/proved.mjs",
+        "src/dispatch/index.mjs",
+        "src/dispatch/cli.mjs",
+        "src/dispatch/request.mjs",
+        "src/dispatch/guard.mjs",
+        "src/dispatch/envelope.mjs",
+        "test/dispatch/prove.test.mjs",
+        "test/dispatch/dispatch.test.mjs",
+        "test/dispatch/cli.test.mjs",
+        "test/dispatch/core.test.mjs",
+        "docs/handoffs/2026-12-27-prove.md"
+      ],
+      "uses": [],
+      "oracle": "node --test test/dispatch/prove.test.mjs test/dispatch/dispatch.test.mjs test/dispatch/cli.test.mjs test/dispatch/core.test.mjs",
+      "savepoints": [
+        "the script and its tests with fake targets",
+        "doctor and the environment option",
+        "the live runs are in the record"
+      ],
+      "branch": "claude/open-work-c",
+      "turns": 50,
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "todo",
+      "restarts": 0
+    },
+    {
+      "id": "Z",
+      "title": "ZCode target, Antigravity resources and stream-json",
+      "row": 3,
+      "class": "opus",
+      "model": "claude-opus-5-6",
+      "effort": "high",
+      "covers": [
+        "R2",
+        "R3",
+        "R4",
+        "R5"
+      ],
+      "needs": [],
+      "writes": [
+        "src/dispatch/harnesses/zcode.mjs",
+        "src/dispatch/harnesses/antigravity.mjs",
+        "src/dispatch/harnesses/index.mjs",
+        "src/dispatch/resolve.mjs",
+        "src/dispatch/parse.mjs",
+        "test/dispatch/zcode.test.mjs",
+        "test/dispatch/adapters.test.mjs",
+        "test/dispatch/resolve.test.mjs",
+        "test/fixtures/zcode/",
+        "docs/handoffs/2026-12-27-zcode-and-antigravity.md"
+      ],
+      "uses": [],
+      "oracle": "node --test test/dispatch/zcode.test.mjs test/dispatch/adapters.test.mjs test/dispatch/resolve.test.mjs",
+      "savepoints": [
+        "the free checks are in the record",
+        "the adapter and its tests",
+        "the live runs are in the record"
+      ],
+      "branch": "claude/open-work-z",
+      "turns": 45,
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "todo",
+      "restarts": 0
+    },
+    {
+      "id": "L",
+      "title": "One product on main, ready for other people",
+      "row": 2,
+      "class": "sonnet",
+      "model": "claude-sonnet-5-6",
+      "effort": "high",
+      "covers": [
+        "R10",
+        "R11"
+      ],
+      "needs": [],
+      "writes": [
+        "bin/",
+        "src/index.mjs",
+        "src/check/",
+        "src/detect/",
+        "src/fix/",
+        "src/plans.mjs",
+        "src/setup.mjs",
+        "dist/",
+        "scripts/build-dist.mjs",
+        "scripts/install-skill.mjs",
+        "package.json",
+        "test/docs.test.mjs",
+        "test/version.test.mjs",
+        "test/dispatch/installer.test.mjs",
+        "docs/legacy-cline-providers.md",
+        "docs/development.md",
+        "docs/install.md",
+        "docs/README.md",
+        "README.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        ".github/workflows/test.yml"
+      ],
+      "uses": [],
+      "oracle": "npm run test:quiet && npm run check:bundles",
+      "savepoints": [
+        "the legacy tool is removed and the oracle passes",
+        "the public documents"
+      ],
+      "branch": "claude/open-work-l",
+      "turns": 45,
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "todo",
+      "restarts": 0
+    },
+    {
+      "id": "A",
+      "title": "Acceptance of release 0.6.0",
+      "row": 4,
+      "class": "fable",
+      "model": "claude-fable-5-2",
+      "effort": "xhigh",
+      "covers": [
+        "R12",
+        "R13"
+      ],
+      "needs": [
+        "W",
+        "C",
+        "Z",
+        "L"
+      ],
+      "writes": [
+        "docs/dispatch/2026-12-27-acceptance-open-work.md"
+      ],
+      "uses": [],
+      "oracle": "npm run test:quiet && npm run check:bundles",
+      "savepoints": [
+        "the first findings in the report",
+        "the full acceptance report"
+      ],
+      "branch": "claude/open-work-a",
+      "turns": 60,
+      "outward": [],
+      "approval": null,
+      "reason": null,
+      "state": "todo",
+      "restarts": 0
+    }
+  ],
+  "reports": {
+    "interval_minutes": 15,
+    "timer": false
+  }
+}
