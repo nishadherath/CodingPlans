@@ -8,18 +8,35 @@ Back to the [README](../README.md). Next: [usage](usage.md).
 - Node 22 or later, on the `PATH` of each harness that calls the skill.
 - At least one target CLI: `claude` (Claude Code), `codex` (OpenAI Codex), `agy` (Google Antigravity).
 - A sign-in for each target that you use. The skill never signs in for you.
+- For the install without a clone: `git` and `npm`.
 - For Codex: a recent version. Version 0.154.0 was rejected by the service. The skill selects the newest `codex` program that it finds. This includes the program inside Codex Desktop.
 
-Check the targets without a model call:
+Check the targets without a model call. In a clone:
 
 ```powershell
 node bin/harness-dispatch.mjs list
 node bin/harness-dispatch.mjs doctor
 ```
 
+Without a clone:
+
+```powershell
+npx --yes github:nishadherath/CodingPlans#v0.6.0 list
+npx --yes github:nishadherath/CodingPlans#v0.6.0 doctor
+```
+
 ## The installer
 
-The installer copies `skill/harness-dispatch/` into the skill folder of each harness. The command is `node scripts/install-skill.mjs`.
+The installer copies `skill/harness-dispatch/` into the skill folder of each harness. There are two ways to start it. They take the same flags.
+
+| Way | Command |
+|---|---|
+| Without a clone | `npx --yes --package github:nishadherath/CodingPlans#v0.6.0 harness-dispatch-install` |
+| In a clone | `node scripts/install-skill.mjs` |
+
+The examples below use the clone. Without a clone, put the first command in the place of `node scripts/install-skill.mjs`.
+`#v0.6.0` is a release tag. A newer tag installs a newer version. A tag older than `v0.6.0` has no `harness-dispatch-install`.
+This project is not on the npm registry. Always give the `github:` address.
 
 | Flag | Meaning |
 |---|---|
@@ -43,6 +60,8 @@ The line of such a skip ends with the command that installs there. The command h
 skip        agents  harness folder not found  (read by ZCode, OpenCode, Cline, DeepSeek Harness). To install there: node scripts/install-skill.mjs --target agents --apply
 ```
 
+Without a clone, the line says `To install there, run the same command again with: --target agents --apply`.
+
 Step 2: when the plan is right, apply it.
 
 ```powershell
@@ -61,13 +80,13 @@ node scripts/install-skill.mjs --uninstall --apply
 
 Without `--apply`, `--uninstall` is a dry run too.
 
-To find out whether an installed copy is older than the repository, run the check:
+To find out whether an installed copy differs from the version that you run, run the check:
 
 ```powershell
 node scripts/install-skill.mjs --check
 ```
 
-The check compares every file of each installed copy with the repository, byte for byte. It ignores only the marker file. An extra, a missing or a changed file, or a link inside the copy, gives `different`. It prints one line for each folder: `current`, `different`, `missing` or `not installed by the installer` (the folder has no marker). The exit code is 0 when no installed copy is different, 1 when one is different, and 2 for a usage error. `--check` accepts `--target` and `--home`. To update a `different` copy, run the installer with `--apply`.
+The check compares every file of each installed copy with the copy that comes with the installer, byte for byte. It ignores only the marker file. An extra, a missing or a changed file, or a link inside the copy, gives `different`. It prints one line for each folder: `current`, `different`, `missing` or `not installed by the installer` (the folder has no marker). The exit code is 0 when no installed copy is different, 1 when one is different, and 2 for a usage error. `--check` accepts `--target` and `--home`. To update a `different` copy, run the installer with `--apply`.
 
 ## The folder of each harness
 
@@ -140,7 +159,7 @@ The installer will not replace a folder that you copied by hand, because it has 
    node "$env:USERPROFILE/.claude/skills/harness-dispatch/scripts/hd.mjs" doctor
    ```
 
-2. Run `node scripts/install-skill.mjs --check`. An installed folder that matches the repository shows `current`.
+2. Run the installer with `--check`. An installed folder that matches the version that you run shows `current`.
 3. In the harness, ask the agent to dispatch a short task. The agent must find `harness-dispatch/scripts/hd.mjs`.
 
 See [troubleshooting](troubleshooting.md) if a step fails.

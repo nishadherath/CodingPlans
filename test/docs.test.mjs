@@ -12,10 +12,12 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** The documents under test: README.md, CHANGELOG.md and docs/*.md (no sub-folders). */
+/** The documents under test: the documents of the root folder and docs/*.md (no sub-folders). */
 const documents = [
 	"README.md",
 	"CHANGELOG.md",
+	"CONTRIBUTING.md",
+	"SECURITY.md",
 	...readdirSync(join(root, "docs"))
 		.filter((name) => name.endsWith(".md"))
 		.map((name) => `docs/${name}`),
@@ -25,6 +27,8 @@ const documents = [
 const REQUIRED = [
 	"README.md",
 	"CHANGELOG.md",
+	"CONTRIBUTING.md",
+	"SECURITY.md",
 	"docs/README.md",
 	"docs/install.md",
 	"docs/usage.md",

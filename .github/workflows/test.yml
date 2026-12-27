@@ -1,7 +1,7 @@
 # Why: the operator has no Mac, so this workflow is the way to test macOS.
 # It also runs the unit tests on a clean Linux machine and a clean Windows
 # machine. The tests start no model. No runner has `claude`, `codex` or `agy`
-# signed in, and this file does not set CODING_PLANS_LIVE.
+# signed in.
 name: test
 
 on:

@@ -2,7 +2,13 @@
 
 `harness-dispatch` is a skill for coding agents. An agent in one harness runs one script and sends a task to a different coding agent CLI. The script returns one JSON result.
 The targets are Claude Code, OpenAI Codex and Google Antigravity. The script has no dependencies and needs Node 22 or later.
-The skill is built and tested. This repository does not install it on its own. You run the installer yourself ([docs/install.md](docs/install.md)).
+This repository does not install the skill on its own. You run the installer yourself ([Install](#install)).
+
+## Who it is for
+
+It is for a person who has two or more of these coding agent CLIs on one machine, with a sign-in for each, and who wants one agent to use another.
+It is not for you if you have one harness only. Its own sub-agents are enough then.
+The project has one maintainer and no promise of support. Read [what is proved](#what-is-proved-and-what-is-not) and [the safety document](docs/safety.md) before you rely on it.
 
 ## Why it exists
 
@@ -30,13 +36,38 @@ caller agent --(node hd.mjs run --to codex ...)--> hd.mjs --(spawn, no shell)-->
      +----------- one JSON envelope on stdout <-------+------ raw output in a log <---+
 ```
 
+## Install
+
+You need Node 22 or later, and at least one target CLI that is signed in. The details are in [docs/install.md](docs/install.md).
+The default is a dry run: it prints each step and changes nothing. Add `--apply` to make the changes.
+
+**Without a clone.** This way needs `git`, `npm` and a release tag (`v0.6.0` or later):
+
+```powershell
+npx --yes --package github:nishadherath/CodingPlans#v0.6.0 harness-dispatch-install
+npx --yes --package github:nishadherath/CodingPlans#v0.6.0 harness-dispatch-install --apply
+```
+
+This project is not on the npm registry. Do not run `npx harness-dispatch`: npm then looks in the registry, and what it finds there is not from this project. Always give the `github:` address.
+
+**With a clone.** Use this way when you want to read the code first:
+
+```powershell
+git clone --branch v0.6.0 https://github.com/nishadherath/CodingPlans.git
+cd CodingPlans
+node scripts/install-skill.mjs
+node scripts/install-skill.mjs --apply
+```
+
+The installer makes one folder, `harness-dispatch`, in the skill folder of each harness that it finds. It never replaces or removes a folder that it did not make.
+
 ## How to use it
 
 You talk to one agent. That agent sends a task to a different coding agent on this machine and reads the answer. You do not copy text between tools.
 
 ### Method 1: ask your agent
 
-After the install ([docs/install.md](docs/install.md)), tell your agent in plain words what to send and where. The agent loads the skill and runs the script.
+After the install, tell your agent in plain words what to send and where. The agent loads the skill and runs the script.
 
 - "Dispatch this diff to Codex and ask for a review."
 - "Get a second opinion from Antigravity on this design."
@@ -46,7 +77,7 @@ Say "with write access" only when the other agent must change files.
 
 ### Method 2: run the script yourself
 
-From this repository the command is `node bin/harness-dispatch.mjs`. From an installed copy it is `node <skill folder>/scripts/hd.mjs`.
+From this repository the command is `node bin/harness-dispatch.mjs`. From an installed copy it is `node <skill folder>/scripts/hd.mjs`. This document calls this script `hd`.
 
 Step 1. Check the targets. These commands start no model.
 
@@ -97,6 +128,24 @@ Step 3. Read the result. The script prints one JSON object on `stdout`.
 
 The full list of commands, flags, error codes and exit codes is in [docs/usage.md](docs/usage.md).
 
+## What it costs
+
+The skill is free, under the Apache-2.0 licence. It has no server and no account of its own, and it makes no network connection of its own.
+
+- Each `run` uses the plan quota or the credit of the account that the **target** is signed in to. With an API key, you pay for the tokens of that key.
+- The target starts with no knowledge of your conversation. It reads the files again, and that costs tokens.
+- `list`, `doctor`, `models` and `usage` start no model.
+- `cost_usd` is in the result only when the target reports it. Claude Code does. `hd` does not estimate.
+- `--max-cost` limits Claude Code only, and it is not a hard limit ([the cost cap](docs/usage.md#the-cost-cap)).
+- `hd usage` prints the totals of your past runs on this machine.
+
+## What is proved, and what is not
+
+- **Proved by live runs, on Windows 11 only** (2026-12-27): each target answers a task, resumes a session, returns JSON by a schema, writes with `--access write`, and does not write in a read run. The table below gives the versions.
+- **Proved with fake targets only:** the test suite passes on Linux and macOS. No live run was made there.
+- **Not proved:** a later version of a target. A vendor update can change what the access flags do. A read mapping failed this way before: versions up to 0.4.1 let an Antigravity read run write files ([changelog](CHANGELOG.md)).
+- Read access limits what the target can change. It does not stop a hostile text in a prompt from steering the answer, or from using the web search where the target keeps it.
+
 ## Targets and callers
 
 Proof state on 2026-12-27 for the targets (Claude Code 2.1.354, Codex 0.179.0, Antigravity 1.6.4) and on 2026-11-21 for the callers. All live runs were on Windows 11.
@@ -124,6 +173,12 @@ The installer has four skill folders. They serve seven harnesses ([docs/install.
 
 The details are in [docs/safety.md](docs/safety.md).
 
+## Report a fault
+
+- A security fault (for example a read run that writes a file): follow [SECURITY.md](SECURITY.md). Do not open a public issue with the details.
+- Each other fault: open an issue at <https://github.com/nishadherath/CodingPlans/issues>. Give the output of `hd --version` and of `hd doctor`, your operating system, and `error.code` and `error.message`. Read a log file before you attach it: it can hold private code.
+- To change the code, read [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Documents
 
 | Document | Content |
@@ -133,7 +188,9 @@ The details are in [docs/safety.md](docs/safety.md).
 | [docs/safety.md](docs/safety.md) | What read and write access mean for each target, and the limits. |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Each error code, with the cause and the action. |
 | [docs/development.md](docs/development.md) | Layout, tests, bundles, how to add a target. |
-| [docs/legacy-cline-providers.md](docs/legacy-cline-providers.md) | The older Cline provider repair tool. |
+| [docs/legacy-cline-providers.md](docs/legacy-cline-providers.md) | The older Cline provider tool, now on a branch. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | The rules for a change. |
+| [SECURITY.md](SECURITY.md) | What counts as a security fault, and how to report it. |
 | [docs/README.md](docs/README.md) | Index of all documents, and the project records. |
 | [docs/STATUS.md](docs/STATUS.md) | The present state: release, install record, proof state, open work, cost. |
 | [docs/analysis/2026-12-06-project-analysis.md](docs/analysis/2026-12-06-project-analysis.md) | The project analysis: deliverables, operation, assessment, status, and the proposed improvements with their order. |

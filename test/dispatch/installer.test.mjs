@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -246,6 +246,64 @@ test("bad arguments give exit code 2", () => {
 	assert.equal(install(["--wat"]).status, 2);
 	assert.equal(install(["--home"]).status, 2);
 	assert.ok(parseArgs(["--target", "claude", "--target", "codex"]).options.targets.length === 2, "--target can be repeated");
+});
+
+// ------------------------------------------------------------ package command
+// `npx` starts bin/harness-dispatch-install.mjs. It runs the same installer.
+
+const command = join(repoRoot, "bin", "harness-dispatch-install.mjs");
+
+function installByCommand(args) {
+	return spawnSync(process.execPath, [command, ...args], { encoding: "utf8", timeout: 60_000 });
+}
+
+test("the package command installs, with the same safe default", () => {
+	const home = tempHome();
+	try {
+		mkdirSync(join(home, ".claude"));
+		const dry = installByCommand(["--home", home]);
+		assert.equal(dry.status, 0, dry.stderr);
+		assert.match(dry.stdout, /would copy\s+claude/);
+		assert.deepEqual(listing(home), [".claude"], "the default changes nothing");
+		// No script path: the person who ran `npx` has none.
+		assert.match(dry.stdout, /To install there, run the same command again with: --target codex --apply$/m);
+		assert.doesNotMatch(dry.stdout, /install-skill/);
+
+		const real = installByCommand(["--home", home, "--apply"]);
+		assert.equal(real.status, 0, real.stderr);
+		assert.equal(existsSync(join(home, ".claude", "skills", "harness-dispatch", "scripts", "hd.mjs")), true);
+		assert.match(installByCommand(["--help"]).stdout, /^ {2}harness-dispatch-install --check/m);
+		assert.equal(installByCommand(["--wat"]).status, 2, "the exit code reaches the caller");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("package.json names commands that exist, and packs the files that they need", () => {
+	const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
+	assert.deepEqual(Object.keys(manifest.bin), ["harness-dispatch", "harness-dispatch-install"]);
+	for (const file of Object.values(manifest.bin)) assert.equal(existsSync(join(repoRoot, file)), true, file);
+	for (const entry of manifest.files) assert.equal(existsSync(join(repoRoot, entry)), true, `${entry} is in "files" and does not exist`);
+	for (const entry of ["bin", "src", "skill", "scripts/install-skill.mjs"]) assert.ok(manifest.files.includes(entry), entry);
+});
+
+test("the script runs when its folder is reached through a link", (t) => {
+	const home = tempHome();
+	try {
+		// A copy, so that no link of this test points into the repository.
+		const clone = join(home, "clone");
+		cpSync(join(repoRoot, "scripts", "install-skill.mjs"), join(clone, "scripts", "install-skill.mjs"));
+		try {
+			symlinkSync(clone, join(home, "link"), "junction");
+		} catch (error) {
+			return t.skip(`the system refused to make a link (${error.code})`);
+		}
+		const result = spawnSync(process.execPath, [join(home, "link", "scripts", "install-skill.mjs"), "--help"], { encoding: "utf8", timeout: 60_000 });
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /Usage:/);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
 });
 
 // ------------------------------------------------------------------ --check
