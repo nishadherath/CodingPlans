@@ -1,45 +1,21 @@
-// Unit tests for the pure detection logic.
+// Unit tests for the PATH search (src/detect/cli.mjs).
 //
-// These deliberately avoid spawning real CLIs: the behaviour under test is
-// "does this file count as spawnable", which is decided entirely by the
-// suffix table and PATH walk. Live CLI behaviour is covered by
-// test/live.test.mjs (opt-in, costs money).
+// No test starts a program. The question is "does this file count as
+// spawnable", and the suffix table and the PATH walk decide that alone.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 import { findAllOnPath, findSpawnableOnPath } from "../src/detect/cli.mjs";
-import { ensureSpawnable, pickTargetDir } from "../src/fix/executable.mjs";
-import { PLANS, getPlan, listPlans } from "../src/plans.mjs";
-import { globalRoots, isPeerPresent } from "../src/fix/peers.mjs";
 
 const isWindows = process.platform === "win32";
 
 function tmp() {
-	return mkdtempSync(join(tmpdir(), "coding-plans-test-"));
+	return mkdtempSync(join(tmpdir(), "hd-path-test-"));
 }
-
-test("plans declare the Cline provider contract", () => {
-	assert.deepEqual(listPlans().map((p) => p.id), ["claude-code", "openai-codex-cli"]);
-	for (const plan of listPlans()) {
-		assert.equal(plan.cli, plan.cli.trim().toLowerCase());
-		assert.ok(plan.peerPackage, `${plan.id} must declare its optional peer package`);
-		assert.ok(plan.defaultModelId, `${plan.id} must declare a default model`);
-		assert.ok(plan.docsUrl.startsWith("https://"));
-		// Cline selects the handler by this exact id.
-		assert.ok(["claude-code", "openai-codex-cli"].includes(plan.id));
-	}
-});
-
-test("codex default model is not the one ChatGPT plans reject", () => {
-	// Cline's built-in default is gpt-5.6-sol, which real ChatGPT accounts
-	// reject. The plan must not inherit that.
-	assert.notEqual(getPlan("openai-codex-cli").defaultModelId, "gpt-5.6-sol");
-	assert.ok(getPlan("openai-codex-cli").modelCandidates.includes("gpt-5.5"));
-});
 
 test("only real executables count as spawnable", () => {
 	const dir = tmp();
@@ -89,61 +65,4 @@ test("PATH order is respected", () => {
 		rmSync(a, { recursive: true, force: true });
 		rmSync(b, { recursive: true, force: true });
 	}
-});
-
-test("ensureSpawnable is a no-op when already spawnable", async () => {
-	const dir = tmp();
-	try {
-		const name = isWindows ? "codex.exe" : "codex";
-		const file = join(dir, name);
-		writeFileSync(file, "x", isWindows ? undefined : { mode: 0o755 });
-		const result = await ensureSpawnable("codex", { env: { PATH: dir }, source: file });
-		assert.equal(result.changed, false);
-		assert.equal(result.method, "already-spawnable");
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
-});
-
-test("ensureSpawnable refuses a source that cannot run", async () => {
-	const dir = tmp();
-	try {
-		const bogus = join(dir, "not-a-binary");
-		writeFileSync(bogus, "definitely not an executable");
-		const result = await ensureSpawnable("codex", { env: { PATH: dir }, source: bogus });
-		// A corrupt binary must never be advertised as a working install.
-		assert.equal(result.method, "unavailable");
-		assert.equal(result.changed, false);
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
-});
-
-test("ensureSpawnable reports unavailable when there is no source", async () => {
-	const dir = tmp();
-	try {
-		const result = await ensureSpawnable("codex", { env: { PATH: dir } });
-		assert.equal(result.method, "unavailable");
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
-});
-
-test("peer detection looks for a package.json, not just a directory", () => {
-	const root = tmp();
-	try {
-		mkdirSync(join(root, "ai-sdk-provider-codex-cli"), { recursive: true });
-		assert.equal(isPeerPresent("ai-sdk-provider-codex-cli", [root]), false);
-		writeFileSync(join(root, "ai-sdk-provider-codex-cli", "package.json"), "{}");
-		assert.equal(isPeerPresent("ai-sdk-provider-codex-cli", [root]), true);
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("globalRoots are deduplicated and non-empty given a cline path", () => {
-	const roots = globalRoots("/usr/local/lib/node_modules/cline/bin/cline");
-	assert.ok(roots.length > 0);
-	assert.equal(new Set(roots).size, roots.length);
-	assert.ok(roots.includes("/usr/local/lib/node_modules"));
 });

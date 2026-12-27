@@ -23,12 +23,12 @@ src/dispatch/usage.mjs                   the use record and `hd usage`
 src/util/exec.mjs                        start a process, time limit, stop the process tree
 src/util/windows-tree.mjs                stop a process tree on Windows with process snapshots
 .github/workflows/test.yml               the unit tests on Linux, macOS and Windows
-bin/harness-dispatch.mjs                 entry point of `hd` in this repository
+src/detect/cli.mjs                       find a program on PATH
+bin/harness-dispatch.mjs                 entry point of `hd` in this repository and of the package
+bin/harness-dispatch-install.mjs         entry point of the installer for `npx`
 scripts/install-skill.mjs                the installer
 scripts/build-dist.mjs                   the bundler
-dist/                                    generated bundles of the legacy tool. Do not edit.
-src/check, src/detect, src/fix, src/plans.mjs, src/setup.mjs, bin/coding-plans.mjs
-                                         the legacy Cline provider tool
+scripts/ensure-lf.mjs                    a hook for agent sessions: CRLF to LF after an edit
 test/                                    tests and fixtures
 docs/                                    documents and project records
 ```
@@ -38,18 +38,24 @@ docs/                                    documents and project records
 ```powershell
 npm test                # unit tests. Free. No model call.
 npm run check:bundles   # fails when a committed bundle differs from its source
-npm run build:dist      # rebuild dist/ and the skill bundle
+npm run build:dist      # rebuild the skill bundle
 npm run hd -- list      # run hd from this repository
 ```
 
-Change `src/` or `bin/`, then run `npm run build:dist`, then run the tests. The bundle `hd.mjs` is committed. The skill ships it, so a stale bundle ships old code.
-The files use LF line endings (`.gitattributes`). The bundles must be byte-reproducible.
+Change `src/`, then run `npm run build:dist`, then run the tests. The bundle `hd.mjs` is committed. The skill ships it, so a stale bundle ships old code.
+The files use LF line endings (`.gitattributes`). The bundle must be byte-reproducible.
+
+## The package
+
+The package is `private`: it is not on the npm registry. People install it from a release tag, with `npx` and a `github:` address ([install](install.md)), so what a tag holds is what they get.
+`files` in `package.json` lists what npm packs. After a change of it, run `npm pack --dry-run` and read the list.
+The release tag in [README.md](../README.md) and [install.md](install.md) is written by hand. Change it with each release.
 
 ## Tests
 
-- `test/dispatch/*.test.mjs` test the skill. `test/detect.test.mjs` and `test/legacy.test.mjs` test the legacy tool.
+- `test/dispatch/*.test.mjs` test the skill and the installer. `test/detect.test.mjs` tests the `PATH` search, and `test/ensure-lf.test.mjs` tests the hook.
 - **No test calls a model.** No test writes to the real home folder or to a real `PATH` folder. The installer tests use `--home` with a temporary folder.
-- `npm run test:live` runs the opt-in live tests of the legacy Cline tool. They need `CODING_PLANS_LIVE=1` and cost money. There is no live test for the dispatch skill. Run live dispatches by hand, with the approval of the operator.
+- There is no live test. Run live dispatches by hand, with the approval of the operator ([CONTRIBUTING.md](../CONTRIBUTING.md#live-runs)).
 - `test/docs.test.mjs` checks that each relative link in the user documents points to an existing file, and that `README.md` reaches each document.
 
 ### Fixtures
@@ -92,4 +98,4 @@ A target is one adapter file and one line in the registry.
 
 ## The legacy tool
 
-The Cline provider tool keeps its code and its tests. Its documentation is [legacy-cline-providers.md](legacy-cline-providers.md). Do not remove its modules.
+The Cline provider tool is not on `main`. It is on the branch `legacy-cline-providers` ([details](legacy-cline-providers.md)).

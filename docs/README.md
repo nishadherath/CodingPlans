@@ -11,7 +11,9 @@ Back to the [README](../README.md).
 | [safety.md](safety.md) | What read and write access mean for each target, the known limits, what the skill never does. |
 | [troubleshooting.md](troubleshooting.md) | The cause and the action for each error code and for common problems. |
 | [development.md](development.md) | Layout, tests, bundles, fixtures, how to add a target. |
-| [legacy-cline-providers.md](legacy-cline-providers.md) | The older tool that repairs the Cline providers. Legacy. |
+| [legacy-cline-providers.md](legacy-cline-providers.md) | The older Cline provider tool, and the branch that holds it. |
+| [../CONTRIBUTING.md](../CONTRIBUTING.md) | The rules for a change. |
+| [../SECURITY.md](../SECURITY.md) | What counts as a security fault, and how to report it. |
 | [../CHANGELOG.md](../CHANGELOG.md) | Release notes. |
 
 ## Project records

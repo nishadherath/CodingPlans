@@ -2,6 +2,9 @@
 // Install the harness-dispatch skill into the skill folders of coding agent
 // harnesses.
 //
+// Two ways to run it: `node scripts/install-skill.mjs` in a clone, or the
+// command `harness-dispatch-install` of the package (bin/).
+//
 // Safe by default:
 //   - The default is a DRY RUN. A change needs --apply.
 //   - A folder that this installer did not make is never replaced or removed.
@@ -13,7 +16,7 @@
 // Rule for agent sessions: do not run this script with --apply on the real
 // home folder. The operator does that after acceptance.
 
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,11 +52,12 @@ export const ALIASES = { zcode: "agents", opencode: "agents", cline: "agents", d
 /** Every id that `--target` accepts. */
 const KNOWN_IDS = [...TARGETS.map((t) => t.id), ...Object.keys(ALIASES)];
 
-const HELP = `Install the harness-dispatch skill.
+/** The help text. `command` is the way this run was started. */
+const help = (command) => `Install the harness-dispatch skill.
 
 Usage:
-  node scripts/install-skill.mjs [--target <id>]... [--home <dir>] [--apply] [--uninstall]
-  node scripts/install-skill.mjs --check [--target <id>]... [--home <dir>]
+  ${command} [--target <id>]... [--home <dir>] [--apply] [--uninstall]
+  ${command} --check [--target <id>]... [--home <dir>]
 
   --target <id>   One of: ${KNOWN_IDS.join(", ")}. Can be repeated.
                   The ids zcode, opencode, cline and deepseek select the shared
@@ -62,8 +66,8 @@ Usage:
   --home <dir>    Use this home folder. Default: your home folder.
   --apply         Make the changes. Without it, the script only prints them.
   --uninstall     Remove folders that this installer made.
-  --check         Compare every file of each installed copy with the repository
-                  (all but the marker file). An extra, a missing or a changed
+  --check         Compare every file of each installed copy with the copy that
+                  comes with this installer (all but the marker file). An extra, a missing or a changed
                   file, or a link, gives "different". Print one line for each
                   folder: current, different, missing or not installed by the
                   installer. Write nothing.
@@ -226,7 +230,13 @@ export function apply(steps, source) {
 	});
 }
 
-/** Run the installer. Returns the exit code: 0 done, 1 a step failed or was refused (--check: a copy is different), 2 bad usage. */
+/**
+ * Run the installer. Returns the exit code: 0 done, 1 a step failed or was
+ * refused (--check: a copy is different), 2 bad usage.
+ *
+ * `io.command` is the name of the package command, when the run came from it.
+ * The person then has no script path to copy: `npx` keeps the files in its cache.
+ */
 export function main(argv, io = {}) {
 	const out = io.stdout ?? ((text) => process.stdout.write(text));
 	const err = io.stderr ?? ((text) => process.stderr.write(text));
@@ -237,7 +247,7 @@ export function main(argv, io = {}) {
 	}
 	const { options } = parsed;
 	if (options.help) {
-		out(HELP);
+		out(help(io.command ?? "node scripts/install-skill.mjs"));
 		return 0;
 	}
 
@@ -261,7 +271,11 @@ export function main(argv, io = {}) {
 	const readers = (step) => `  (read by ${step.serves.join(", ")})`;
 	// A skipped folder is not a dead end: the line names the command that installs
 	// there. The command ends the line, so that the operator can copy it.
-	const howTo = (step) => (step.absent && !options.uninstall ? `. To install there: ${installCommand(step.id, options.home)}` : "");
+	const howTo = (step) => {
+		if (!step.absent || options.uninstall) return "";
+		if (io.command) return `. To install there, run the same command again with: --target ${step.id} --apply`;
+		return `. To install there: ${installCommand(step.id, options.home)}`;
+	};
 
 	if (!options.apply) {
 		out(`Dry run. Home folder: ${home}\n`);
@@ -291,6 +305,14 @@ export function main(argv, io = {}) {
 	return code;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	process.exitCode = main(process.argv.slice(2));
-}
+// Compare real paths: Node gives argv[1] as typed, and import.meta.url without
+// links. Without this, a run through a linked folder does nothing and says nothing.
+const isScript = () => {
+	try {
+		return realpathSync.native(process.argv[1]) === realpathSync.native(fileURLToPath(import.meta.url));
+	} catch {
+		return false;
+	}
+};
+
+if (process.argv[1] && isScript()) process.exitCode = main(process.argv.slice(2));
