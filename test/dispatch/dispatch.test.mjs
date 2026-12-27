@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
 import { dispatch, doctor, listModels, listTargets } from "../../src/dispatch/index.mjs";
+import { PROVED } from "../../src/dispatch/proved.mjs";
 import { fixture, makeRequest, makeResult } from "./helpers.mjs";
 
 const isWindows = process.platform === "win32";
@@ -423,6 +424,76 @@ test("doctor reports a missing target with exit code 3", async () => {
 		const report = await doctor("codex", { env: box.env, exec });
 		assert.equal(report.targets[0].installed, false);
 		assert.equal(report.exit_code, 3);
+	} finally {
+		box.cleanup();
+	}
+});
+
+test("doctor compares the version with the proved one, and does not change ok or the exit code", async () => {
+	const box = sandbox();
+	try {
+		const look = async (version) => {
+			const exec = fakeExec((command, args) => {
+				if (args[0] === "--version") return makeResult(version ? { stdout: version } : { code: null, timedOut: true });
+				return makeResult({ stdout: '{"loggedIn":true}' });
+			});
+			const report = await doctor("claude", { env: box.env, exec, versionCache: new Map() });
+			return { report, target: report.targets[0] };
+		};
+		const same = await look(PROVED.claude.version);
+		assert.deepEqual(same.target.proof, { ...PROVED.claude, matches: true });
+		assert.deepEqual([same.report.exit_code, same.target.notes], [0, []]);
+
+		const other = await look("99.0.0");
+		assert.deepEqual(other.target.proof, { ...PROVED.claude, matches: false });
+		assert.deepEqual([other.report.ok, other.report.exit_code], [true, 0]);
+		assert.equal(other.target.notes.length, 1);
+		assert.match(other.target.notes[0], /not with the installed version 99\.0\.0/);
+
+		const slow = await look(null);
+		assert.equal(slow.target.proof.matches, null, "the version is not known");
+		assert.doesNotMatch(slow.target.notes.join(" "), /proved/);
+	} finally {
+		box.cleanup();
+	}
+});
+
+test("--env base limits each start of the target, and the default gives all", async () => {
+	const box = sandbox();
+	const other = sandbox(["codex"]);
+	try {
+		const exec = fakeExec((command, args) => {
+			if (args.includes("--version")) return makeResult({ stdout: "codex-cli 1.2.3" });
+			return makeResult({ stdout: args.includes("mcp") ? "[]" : fixture("codex", "synthetic-events.jsonl") });
+		});
+		// Two copies of Codex: a version probe, the server list and the run start it.
+		const env = { ...box.env, PATH: [box.dir, other.dir].join(delimiter), OTHER_VENDOR_KEY: "k", WANTED: "w" };
+		const run = (envKeep) => dispatch(makeRequest({ to: "codex", cwd: box.dir, envKeep }), { env, exec, tmpRoot: box.tmpRoot, versionCache: new Map() });
+		assert.equal((await run(["WANTED"])).ok, true);
+		assert.ok(exec.calls.length >= 4);
+		for (const call of exec.calls) {
+			assert.equal("OTHER_VENDOR_KEY" in call.options.env, false, call.args.join(" "));
+			assert.equal(call.options.env.WANTED, "w");
+		}
+		assert.equal(exec.calls.at(-1).options.env.HARNESS_DISPATCH_DEPTH, "1", "the depth guard stays");
+
+		exec.calls.length = 0;
+		await run(null);
+		assert.equal(exec.calls.at(-1).options.env.OTHER_VENDOR_KEY, "k");
+	} finally {
+		box.cleanup();
+		other.cleanup();
+	}
+});
+
+test("doctor with a limited environment checks the version and the sign-in with it", async () => {
+	const box = sandbox();
+	try {
+		const exec = fakeExec((command, args) => makeResult({ stdout: args[0] === "--version" ? "1.0.0" : '{"loggedIn":false}' }));
+		const report = await doctor("claude", { env: { ...box.env, SECRET: "s" }, exec, versionCache: new Map() }, { envKeep: [] });
+		assert.equal(exec.calls.length, 2);
+		for (const call of exec.calls) assert.equal("SECRET" in call.options.env, false);
+		assert.match(report.targets[0].notes.join(" "), /comes from a variable needs its name in --env/);
 	} finally {
 		box.cleanup();
 	}

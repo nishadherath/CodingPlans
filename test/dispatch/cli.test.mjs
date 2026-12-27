@@ -58,6 +58,9 @@ test("usage errors give exit code 2 and one JSON line on stdout", async () => {
 		["run", "--to", "claude", "--prompt", "x", "--schema", "no-such-schema.json"],
 		["list", "--to", "claude"],
 		["doctor", "--to", "nope"],
+		["run", "--to", "claude", "--prompt", "x", "--env", "some"],
+		["doctor", "--env", "base,KEY=value"],
+		["list", "--env", "base"],
 		["models"],
 		["models", "--to", "nope"],
 	];
@@ -150,6 +153,28 @@ test("run: prompt from stdin, file, and --out", async () => {
 		assert.ok(calls[1].args.includes("acceptEdits"));
 		assert.equal(existsSync(out), true);
 		assert.deepEqual(JSON.parse(readFileSync(out, "utf8")), oneJson(viaFile.stdout));
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("--env goes from the command line to the target, for run and doctor", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "hd-cli-test-"));
+	try {
+		const exe = join(dir, isWindows ? "claude.exe" : "claude");
+		writeFileSync(exe, "stand-in");
+		if (!isWindows) chmodSync(exe, 0o755);
+		const seen = [];
+		const exec = async (command, args, options) => {
+			seen.push(options.env);
+			return makeResult({ stdout: args[0] === "--version" ? "1.0.0" : args[0] === "auth" ? '{"loggedIn":true}' : fixture("claude", "synthetic-success.json") });
+		};
+		const env = { PATH: dir, HOME: dir, USERPROFILE: dir, KEY_ONE: "1", KEY_TWO: "2" };
+		const io = { env, deps: { exec, tmpRoot: join(dir, "tmp"), versionCache: new Map() } };
+		assert.equal((await hd(["run", "--to", "claude", "--prompt", "x", "--cwd", dir, "--env", "base,KEY_TWO"], io)).code, 0);
+		assert.equal((await hd(["doctor", "--to", "claude", "--env", "base,KEY_TWO"], io)).code, 0);
+		assert.equal(seen.length, 3);
+		for (const given of seen) assert.deepEqual([given.KEY_ONE, given.KEY_TWO], [undefined, "2"]);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
