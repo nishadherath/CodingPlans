@@ -58,7 +58,7 @@ This project added no allow rule for `node` to any harness. On 2026-12-27 the An
 
 All live runs were on Windows 11. The first five rows were proved again on 2026-12-27 with 22 runs on Claude Code 2.1.354, Codex 0.179.0 and Antigravity 1.6.4: [handoffs/2026-12-27-live-proofs.md](handoffs/2026-12-27-live-proofs.md). The first proof was on 2026-11-20: [handoffs/2026-11-20-h3-live-verification.md](handoffs/2026-11-20-h3-live-verification.md). The last row is from 2026-11-20 and 2026-11-21.
 
-Release 0.6.0 used 30 live runs. The last five used the final build with the watchdog: `prove.mjs` for Antigravity (3 runs), and one read run each for Codex and ZCode. All passed ([record](handoffs/2026-12-27-prove.md#live-runs-with-the-final-build)). Claude Code passed `prove.mjs` on the same day, before the watchdog was joined. It has had no live run with the final build.
+Release 0.6.0 used 33 live runs. The last eight used the final build with the watchdog: `prove.mjs` for Antigravity (3 runs) and Claude Code (3 runs), and one read run each for Codex and ZCode. All passed ([record](handoffs/2026-12-27-prove.md#live-runs-with-the-final-build)).
 
 ZCode is not in the table. For it, dispatch, `--resume`, `--access write` and enforced read access are proved ([record](handoffs/2026-12-27-zcode-and-antigravity.md)). It has no `--schema`.
 
@@ -109,10 +109,8 @@ Release 0.6.0 closed the earlier list. The table below the open items says how e
 
 | Open item | Needs |
 |---|---|
-| One live run of Claude Code with the final build of 0.6.0 (`prove.mjs --live --to claude`, 3 runs) | The operator: approval of the runs |
 | Live proofs on macOS and Linux | A machine with a signed-in account for each target. `scripts/prove.mjs` makes the runs. |
 | Antigravity settings of the operator: the broad rules `command(node)` and `command(regex:node .*)` are there. A rule for the path of the installed script is safer. | The operator: it changes permission settings |
-| GitHub private vulnerability reporting is off. `SECURITY.md` names it as the way to report. | The operator: a setting of the repository |
 | `ask` rules in `.claude/settings.json` for `prove.mjs --live` and `harness-dispatch-install`. The rules for the legacy tool have no use now. | The operator: it changes permission rules |
 
 | Closed item | How |
@@ -127,6 +125,7 @@ Release 0.6.0 closed the earlier list. The table below the open items says how e
 | Stage P5 | ZCode is a target. Cline is not (operator). OpenCode has no headless command on this machine. `--env` limits the environment. Antigravity takes the prompt on stdin. A job mode is not planned: `--out` with a background shell does the same, and a job mode changes principle 1 of the contract. Warm sessions are not planned. |
 | Antigravity and MCP resources | Tested: a read run can read them, and no rule stops it. A documented limit. |
 | Windows: helpers of a native target when a caller stops `hd` | Corrected with a watchdog process. The cases that stay are in [safety.md](safety.md#helpers-that-can-stay). |
+| GitHub private vulnerability reporting | On since 2026-12-27 (operator). `SECURITY.md` names it as the way to report. |
 | Decision G: switch off the connectors that no stage uses, for this folder | Decided. It is an action of the operator in the app (`/mcp`), not work of this project. |
 | Prompt audit findings A6, A8, A9, A10 | Decided by the operator on 2026-12-26 |
 
@@ -156,7 +155,7 @@ A live dispatch or live test, an installer run with `--apply`, a run of `prove.m
 | Release 0.4.0, 2026-12-26 | Stage P1 and `cache_write_tokens` by the dispatch plan (pieces Q1 source, Q2 skill and installer, Q3 acceptance by Opus 5.6 at `high`). Probe retry and the state `slow`, logs in a folder for each user with a cleanup, `usage.cache_write_tokens`, `install-skill.mjs --check`, a version test, honest depth-guard text, stale statements corrected. The acceptance found that the log cleanup used another folder than the writer (fixed, with a test). The operator also removed the UI/UX sentence of `AGENTS.md`. | [dispatch/2026-12-26-p1-f2.plan.json](dispatch/2026-12-26-p1-f2.plan.json), [handoffs/2026-12-26-p1-f2.md](handoffs/2026-12-26-p1-f2.md), [CHANGELOG.md](../CHANGELOG.md) |
 | Release 0.4.1, 2026-12-26 | The seven open items of 0.4.0 by the dispatch plan (S1 `doctor`, logs, `--check` and tests; S2 the process stop, POSIX signals and the race; S3 acceptance by `claude-fable-5-2` at `xhigh`). One live run proved the cost cap after file changes. D6 and D7 are corrected and proved on Linux. The race hid a product fault: `hd` could end before `taskkill`. A second fault was found after the acceptance: `taskkill` can fail on a very loaded machine, so a second way to stop the tree was added and reviewed by `claude-fable-5-2`. | [dispatch/2026-12-26-open-items.plan.json](dispatch/2026-12-26-open-items.plan.json), [handoffs/2026-12-26-open-items.md](handoffs/2026-12-26-open-items.md), [CHANGELOG.md](../CHANGELOG.md) |
 | Release 0.5.0, 2026-12-27 | The test gaps and known limits of 0.4.1 by the dispatch plan (P1 the stop on Windows and `helper_may_run`; P2 log folder names, installer, GitHub workflow; P3 live proofs and the read mappings; P4 acceptance by `claude-fable-5-2` at `high`). P3 found the security fault of 0.4.1 with Antigravity 1.6.4. The acceptance gave 17 findings (0 high, 2 medium, 15 low): 13 are corrected, and F13, F14, F15 and F17 stay as limits with a message, a check or a text. It also reviewed the three parts of the old review gap. 22 live runs in total. The last six were made with the final build, one of them with the installed copy, and prove all three targets. macOS passes for the first time. |
-| Release 0.6.0, 2026-12-27 | The open work by the dispatch plan (W the watchdog; C `prove.mjs`, `proof` and `--env`; Z the target ZCode and the Antigravity prompt on stdin; L the move of the legacy tool and the documents for other people; A acceptance by `claude-fable-5-2` at `xhigh`). The acceptance gave 13 findings (0 high, 3 medium, 10 low). Corrected: F2, F3, F5 to F11 and F13. F1 is closed for Codex, Antigravity and ZCode. F4 stays as a documented limit. F12 is with the operator. | [acceptance](dispatch/2026-12-27-acceptance-open-work.md) |
+| Release 0.6.0, 2026-12-27 | The open work by the dispatch plan (W the watchdog; C `prove.mjs`, `proof` and `--env`; Z the target ZCode and the Antigravity prompt on stdin; L the move of the legacy tool and the documents for other people; A acceptance by `claude-fable-5-2` at `xhigh`). The acceptance gave 13 findings (0 high, 3 medium, 10 low). Corrected: F2, F3, F5 to F11 and F13. F1 is closed: each target ran with the final build. F4 stays as a documented limit. F12: the private reporting is on, and the `ask` rules are with the operator. | [acceptance](dispatch/2026-12-27-acceptance-open-work.md) |
 
 ## Measured cost
 
