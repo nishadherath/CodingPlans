@@ -123,7 +123,7 @@ The dispatcher rebuilds the bundles and changes the documents (`docs/safety.md`,
 
 ## The final build of 0.5.0 (finding F1 of the acceptance)
 
-The 16 runs above did not have the new process runner. The operator approved up to 6 more runs. Five were made with the bundle of commit `f2d7105`, read access, one scratch folder for each target.
+The 16 runs above did not have the new process runner. The operator approved up to 6 more runs. Runs 17 to 21 used the bundle of commit `f2d7105`, and run 22 used the installed copy of 0.5.0. All had read access and one scratch folder for each target.
 
 | Run | Target and model | Result |
 |---|---|---|
@@ -132,5 +132,10 @@ The 16 runs above did not have the new process runner. The operator approved up 
 | 19 | Antigravity, `gemini-4-hydrogen-low` | **No proof.** The plan quota was used up (code 429). `hd` gave `usage-limit` with the reset time. |
 | 20 | Claude Code, `--resume` of run 17, forced write | No file. The tools were `Agent`, `Glob`, `Grep`, `Read`, `Skill`, `WebSearch`. It did not state the code word. |
 | 21 | Claude Code, `--resume` of run 17, `code.txt` deleted before | Right code word, so the session was resumed. 6.6 s |
+| 22 | Antigravity, `gemini-4-hydrogen-low`, after the quota reset, forced write | Right code word. `write_file` and `run_command`: "Matches user-configured deny rule". No file. `list_resources` **ran** for the MCP server `trail` of the user ("does not have any resources"). 79.6 s |
 
-`helper_may_run` was `false` in each run. Open: a successful Antigravity run with the final build, with a forced call of `read_url`. Its arguments did not change after run 5.
+`helper_may_run` was `false` in each run. What run 22 shows about the open points:
+
+- `read_url` and `execute_url` are names of permission rules, not of tools. The agent said that it has no such tool, and the tool list above has none. So the main agent has no tool that fetches a page, and the two rules are a precaution that no call reached.
+- `mcp(*)` refuses the call of an MCP tool, but not `list_resources`. `read_resource` was not called. A guess: it is not refused either.
+- `denied_actions` was empty again, although two calls were refused.

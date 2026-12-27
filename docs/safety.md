@@ -47,8 +47,7 @@ Live runs created a file on each target in write mode.
 ## Known limits
 
 - Antigravity and Claude Code read runs keep the web search. A hostile prompt could put data in a search text.
-- Antigravity: the live runs used the released arguments, but an earlier build of the process runner. A run with the final build ended at the usage limit of the plan.
-- Antigravity read runs: no live call reached the two rules for page fetches and URLs. The tools `schedule`, `swarm`, `list_resources` and `read_resource` stay in the list and were not called. `schedule` can make a repeating job. Nothing shows if such a job has the deny rules of the run.
+- Antigravity read runs: the agent has no tool that fetches a page, so no live call reached the two rules for page fetches and URLs. The rule for MCP does not refuse `list_resources` (seen with 1.6.4), and `read_resource` was not called. So a read run can possibly read the resources of your MCP servers. The tools `schedule` and `swarm` were not called. `schedule` can make a repeating job. Nothing shows if such a job has the deny rules of the run.
 - Codex read runs keep the image generation tool. It was not tested.
 - Antigravity starts the MCP servers of a plugin in `.agents/plugins/` of the working folder, also in a read run (seen with 1.6.4). The deny rules refuse the calls. Nothing shows that they stop the start. Do not use a folder that you do not trust as `--cwd`.
 - Antigravity does not report a call that a deny rule refused: `denied_actions` is then empty.
