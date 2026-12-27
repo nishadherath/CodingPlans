@@ -389,14 +389,14 @@ test("the snapshot way spares a program that is older than its parent id", windo
 });
 
 /** Start a program of "the user" that is younger than the tree, and run the snapshot way with a changed text. */
-async function snapshotWithYoung(t, root, started, change) {
+async function snapshotWithYoung(t, root, started, change, more = {}) {
 	const young = spawn(node, ["-e", "setTimeout(() => {}, 300000)"], { stdio: "ignore" });
 	t.after(() => young.kill());
 	const { command, args, env } = snapshotStop(root, started);
 	const program = args.pop();
 	const changed = change(program, young.pid);
 	assert.notEqual(changed, program);
-	const result = await execute(command, [...args, changed], { timeoutMs: 200_000, env });
+	const result = await execute(command, [...args, changed], { timeoutMs: 200_000, env: { ...env, ...more } });
 	return { code: result.code, stderr: result.stderr, young };
 }
 
@@ -421,6 +421,21 @@ test("the snapshot way spares a child of a later owner of the root id", windowsO
 	assert.equal(code, 42, stderr);
 	assert.equal(alive(young.pid), true);
 });
+
+// The watchdog starts this program some time after the end of the root, and it knows that time.
+// Without it, a program that got the id in between, and has ended, would give its child away.
+for (const [spared, minutes] of [[true, -1], [false, 1]]) {
+	test(`the snapshot way ${spared ? "spares a child that is younger" : "stops a child that is older"} than the given end of the root`, windowsOnly, async (t) => {
+		const from = Date.now();
+		const root = spawn(node, ["-e", ""], { stdio: "ignore" });
+		const started = { from: from - 3_600_000, to: Date.now() };
+		await new Promise((resolve) => root.on("close", resolve));
+		const { code, stderr, young } = await snapshotWithYoung(t, root.pid, started, (program, pid) => program.replaceAll(LIST, () => listWith(pid, root.pid)), { HD_ROOT_END: String(from + minutes * 60_000) });
+		assert.equal(code, 42, stderr);
+		if (spared) assert.equal(alive(young.pid), true);
+		else await assertGone([young.pid]);
+	});
+}
 
 // Process 4 is the Windows kernel. It always runs, and nobody can open it for a stop.
 test("the snapshot way does not confirm a stop when a listed child cannot be opened", windowsOnly, async (t) => {

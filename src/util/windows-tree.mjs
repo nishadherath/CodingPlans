@@ -58,6 +58,8 @@ export const STILL_THERE = 4;
  *     of a parent that is gone, so an old program can point to an id that a new
  *     process of the tree has now. When the root is already gone, its children must
  *     have started before the program saw that. Later, the id can have a new owner.
+ *     The watchdog starts this program some time after the end of the root. It gives
+ *     the time of that end in HD_ROOT_END (milliseconds), and the earlier time counts.
  *   - A process can end between the snapshot and the open, and its id can get a new
  *     owner. So a second snapshot, after the open, must not show another parent.
  *   - The program holds a handle of each process from the check to its own end.
@@ -97,6 +99,10 @@ if ($first) {
 	try { $null = [Diagnostics.Process]::GetProcessById($root) } catch { $there = $false }
 	if ($there) { exit ${FOREIGN_ID} }
 	$rootEnd = [DateTime]::UtcNow
+	if ($env:HD_ROOT_END) {
+		$given = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$env:HD_ROOT_END).UtcDateTime
+		if ($given -lt $rootEnd) { $rootEnd = $given }
+	}
 }
 for ($round = 0; $round -lt 50; $round++) {
 	$pairs = [Hd.Snapshot]::Pairs()

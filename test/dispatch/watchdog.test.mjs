@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { taskkillPath } from "../../src/util/exec.mjs";
@@ -25,6 +25,7 @@ const START_LIMIT_MS = 150_000;
 
 const node = process.execPath;
 const execUrl = pathToFileURL(join(repoRoot, "src", "util", "exec.mjs")).href;
+const watchdogUrl = pathToFileURL(join(repoRoot, "src", "util", "watchdog.mjs")).href;
 const bin = join(repoRoot, "bin", "harness-dispatch.mjs");
 const bundle = join(repoRoot, "skill", "harness-dispatch", "scripts", "hd.mjs");
 
@@ -56,8 +57,8 @@ function readPid(dir, name) {
 	return existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
 }
 
-/** Program text: write the process id to `<name>.pid`, then run `then`. */
-const report = (name, then = "") => `require('fs').writeFileSync(${JSON.stringify(`${name}.pid`)}, String(process.pid)); setTimeout(() => process.exit(), 300000); ${then}\n`;
+/** Text of a script file: write the process id to `<name>.pid` beside the script, then live for five minutes. */
+const report = (name) => `require('fs').writeFileSync(__dirname + '/${name}.pid', String(process.pid)); setTimeout(() => {}, 300000);\n`;
 
 /**
  * A module for `node --import`. It writes one line to `spawned.jsonl` for each process
@@ -70,8 +71,8 @@ import { syncBuiltinESMExports } from "node:module";
 const real = childProcess.spawn;
 childProcess.spawn = (command, args, options) => {
 	const child = real(command, args, options);
-	const { stdio, detached, windowsHide, cwd } = options;
-	appendFileSync(new URL("spawned.jsonl", import.meta.url), JSON.stringify({ pid: child.pid, command, args, stdio, detached, windowsHide, cwd }) + "\\n");
+	const { stdio, detached, windowsHide, cwd, env } = options;
+	appendFileSync(new URL("spawned.jsonl", import.meta.url), JSON.stringify({ pid: child.pid, command, args, stdio, detached, windowsHide, cwd, nodeOptions: env?.NODE_OPTIONS }) + "\\n");
 	return child;
 };
 syncBuiltinESMExports();
@@ -92,11 +93,21 @@ function sandbox(t) {
 	const dir = mkdtempSync(join(tmpdir(), "hd-watchdog-test-"));
 	writeFileSync(join(dir, "helper.cjs"), report("helper"));
 	writeFileSync(join(dir, "spy.mjs"), SPY);
-	t.after(() => {
-		const pids = readdirSync(dir).filter((name) => name.endsWith(".pid")).map((name) => readPid(dir, name.slice(0, -4)));
-		for (const pid of [...pids, ...spawned(dir).map((entry) => entry.pid)]) if (pid && alive(pid)) process.kill(pid, "SIGKILL");
-		// Windows refuses the delete while a stopped program still leaves.
-		rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+	t.after(async () => {
+		const names = readdirSync(dir).filter((name) => name.endsWith(".pid")).map((name) => name.slice(0, -4));
+		// The caller first: a caller that lives can start the next program.
+		const pids = [readPid(dir, "caller"), ...names.map((name) => readPid(dir, name)), ...spawned(dir).map(({ pid }) => pid)].filter(Boolean);
+		for (const pid of pids) if (alive(pid)) process.kill(pid, "SIGKILL");
+		await gone(pids, "each process of the test");
+		// Windows refuses the delete while a stopped program still leaves its working directory.
+		await until(() => {
+			try {
+				rmSync(dir, { recursive: true, force: true });
+				return true;
+			} catch {
+				return false;
+			}
+		}, `the delete of ${dir}`);
 	});
 	return dir;
 }
@@ -104,7 +115,7 @@ function sandbox(t) {
 /** Start a Node program in the folder, with the spy. `ended` gives its exit code, its signal and its output. */
 function startNode(t, dir, args, options = {}) {
 	const child = spawn(node, ["--import", pathToFileURL(join(dir, "spy.mjs")).href, ...args], { cwd: dir, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...options });
-	t.after(() => child.kill("SIGKILL"));
+	writeFileSync(join(dir, "caller.pid"), String(child.pid));
 	let stdout = "";
 	let stderr = "";
 	child.stdout.on("data", (text) => (stdout += text));
@@ -117,13 +128,13 @@ function startNode(t, dir, args, options = {}) {
 const NATIVE = isWindows ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe"), ["/d", "/c", node, "helper.cjs"]] : ["/bin/sh", ["-c", '"$0" helper.cjs & wait', node]];
 
 /** Start a caller of `execute`. `target` is [command, args], `options` go to `execute`, `then` runs with `result`. */
-function startCaller(t, dir, { target = NATIVE, options = {}, before = "", then = "", detached = false } = {}) {
+function startCaller(t, dir, { target = NATIVE, options = {}, before = "", then = "", ...program } = {}) {
 	writeFileSync(join(dir, "caller.mjs"), `const { execute } = await import(${JSON.stringify(execUrl)});
 		${before}
 		const result = await execute(${JSON.stringify(target[0])}, ${JSON.stringify(target[1])}, ${JSON.stringify({ killTree: true, ...options })});
 		console.log(JSON.stringify([result.code, result.stdout.trim(), result.timedOut, result.helperMayRun]));
 		${then}`);
-	return startNode(t, dir, ["caller.mjs"], { detached });
+	return startNode(t, dir, ["caller.mjs"], program);
 }
 
 /** Wait until the helper of a target runs. Gives the process ids of the target and the helper. */
@@ -164,8 +175,8 @@ test("taskkill /T of the caller stops the target, its helper and the watchdog", 
 	const pids = await helperRuns(dir);
 	const [watchdog] = watchdogs(dir);
 	assert.equal(alive(watchdog.pid), true);
-	const { status, stdout, stderr } = spawnSync(taskkillPath(), ["/PID", String(caller.child.pid), "/T", "/F"], { encoding: "utf8", windowsHide: true });
-	assert.equal(status, 0, stdout + stderr);
+	// Its exit code says nothing here: the caller can end by itself when its target is gone.
+	spawnSync(taskkillPath(), ["/PID", String(caller.child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
 	await gone([caller.child.pid, watchdog.pid, ...pids], "the whole tree");
 });
 
@@ -272,3 +283,83 @@ for (const [name, entry] of [["hd", bin], ["the skill bundle", bundle]]) {
 		await gone(watchdogs(dir).map(({ pid }) => pid), "the watchdog");
 	});
 }
+
+// ------------------------------------------------------- the watchdog by itself
+
+/** Start a caller that starts a watchdog for a program that exists already. `run` is program text with `watchdog`. */
+function startWatcher(t, dir, { pid, from = Date.now(), lifeMs = 280_000, snapshot = "", run = "" }) {
+	writeFileSync(join(dir, "caller.mjs"), `const { startWatchdog } = await import(${JSON.stringify(watchdogUrl)});
+		const watchdog = startWatchdog({ pid: ${pid} }, { started: { from: ${from}, to: ${from} }, lifeMs: ${lifeMs}, ${snapshot} });
+		${run}
+		setTimeout(() => {}, 300000);`);
+	return startNode(t, dir, ["caller.mjs"]);
+}
+
+/** A stand-in for the program of Windows. It writes the given end of the root to a file, and lives. */
+function fakeStop(dir) {
+	const program = join(dir, "stop.cjs");
+	writeFileSync(program, `require('fs').writeFileSync(__dirname + '/root-end', process.env.HD_ROOT_END + '.'); ${report("stop")}`);
+	return `platform: "win32", snapshot: () => ({ command: process.execPath, args: [${JSON.stringify(program)}], env: process.env })`;
+}
+
+/** The root end that the watchdog gave to its stop program. */
+const rootEnd = (dir) => until(() => existsSync(join(dir, "root-end")) && /^(\d+)\.$/.exec(readFileSync(join(dir, "root-end"), "utf8")), "the stop program starts").then((match) => Number(match[1]));
+
+/** A program that the watchdog must not stop. */
+function startOther(t) {
+	const other = spawn(node, ["-e", "setTimeout(() => {}, 300000)"], { stdio: "ignore", detached: !isWindows, windowsHide: true });
+	t.after(() => other.kill("SIGKILL"));
+	return other.pid;
+}
+
+// A shell tool waits until each holder of the output of its command has ended.
+test("the output of a killed caller closes while the watchdog still works", bounded, async (t) => {
+	const dir = sandbox(t);
+	const caller = startWatcher(t, dir, { pid: 999_999, snapshot: fakeStop(dir) });
+	await until(() => watchdogs(dir).length, "the watchdog starts", START_LIMIT_MS);
+	const killedAt = Date.now();
+	caller.child.kill("SIGKILL");
+	await caller.ended;
+	const end = await rootEnd(dir);
+	assert.ok(end >= killedAt && end <= Date.now(), "without a report, the root ended with the caller at the latest");
+	await until(() => readPid(dir, "stop"), "the stop program runs");
+	assert.equal(alive(watchdogs(dir)[0].pid), true);
+});
+
+test("the watchdog uses the reported end of the target, because the id can have a new owner since then", bounded, async (t) => {
+	const dir = sandbox(t);
+	const caller = startWatcher(t, dir, { pid: 999_999, snapshot: fakeStop(dir), run: 'watchdog.ended(12345); console.log("sent");' });
+	await new Promise((resolve) => caller.child.stdout.once("data", resolve));
+	caller.child.kill("SIGKILL");
+	assert.equal(await rootEnd(dir), 12345);
+});
+
+test("the watchdog leaves at the end of its life and stops nothing, also when the pipe is open", bounded, async (t) => {
+	const dir = sandbox(t);
+	const other = startOther(t);
+	const caller = startWatcher(t, dir, { pid: other, lifeMs: 1 });
+	await until(() => watchdogs(dir).length, "the watchdog starts", START_LIMIT_MS);
+	await gone(watchdogs(dir).map(({ pid }) => pid), "the watchdog");
+	assert.deepEqual([caller.child.pid, other].map(alive), [true, true]);
+});
+
+test("the watchdog spares a program that has the process id of the target now", windowsOnly, async (t) => {
+	const dir = sandbox(t);
+	const other = startOther(t);
+	// The target started an hour ago, and the program with its id is new.
+	const caller = startWatcher(t, dir, { pid: other, from: Date.now() - 3_600_000 });
+	await until(() => watchdogs(dir).length, "the watchdog starts", START_LIMIT_MS);
+	caller.child.kill("SIGKILL");
+	await gone(watchdogs(dir).map(({ pid }) => pid), "the watchdog");
+	assert.equal(alive(other), true);
+});
+
+test("the watchdog has no console window, no folder of the target and no Node options of the user", bounded, async (t) => {
+	const dir = sandbox(t);
+	const caller = startCaller(t, dir, { target: [node, ["--version"]], env: { ...process.env, NODE_OPTIONS: "--no-warnings" } });
+	const { stdout, stderr } = await caller.ended;
+	assert.equal(JSON.parse(stdout)[0], 0, stderr);
+	const [{ detached, windowsHide, cwd, nodeOptions }] = watchdogs(dir);
+	assert.deepEqual({ detached, windowsHide, cwd, nodeOptions }, { detached: true, windowsHide: true, cwd: dirname(node), nodeOptions: undefined });
+	assert.equal(spawned(dir)[0].nodeOptions, "--no-warnings", "the target keeps them");
+});
