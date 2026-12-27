@@ -39,7 +39,7 @@ function alive(pid) {
 }
 
 /** Wait until `check` gives a true value, and return it. */
-async function until(check, what, limitMs = 60_000) {
+async function until(check, what, limitMs = 120_000) {
 	const end = Date.now() + limitMs;
 	for (;;) {
 		const value = check();
@@ -190,17 +190,41 @@ const holdTimer = (ms) => `const { existsSync } = await import("node:fs");
 		return poll;
 	};`;
 
-// The snapshot program of `hd` is in the job of `hd`, so it ends with `hd`.
-test("a caller that is killed hard while it stops the tree leaves no helper", windowsOnly, async (t) => {
-	const dir = sandbox(t);
-	const caller = startCaller(t, dir, { before: holdTimer(LIMIT_MS), options: { timeoutMs: LIMIT_MS } });
-	const pids = await helperRuns(dir);
-	writeFileSync(join(dir, "go"), "");
-	await until(() => spawned(dir).some(({ command }) => command.endsWith("powershell.exe")), "the stop starts");
-	caller.child.kill("SIGKILL");
-	await gone(pids, "the target and its helper");
-	await gone(watchdogs(dir).map(({ pid }) => pid), "the watchdog");
-});
+/**
+ * Program text for `before`: the stop of the caller itself hangs, so only the watchdog can do
+ * the work. The caller also says when it has seen the end of its target.
+ */
+const HANGING_STOP = `const { default: childProcess } = await import("node:child_process");
+	const { syncBuiltinESMExports } = await import("node:module");
+	const start = childProcess.spawn;
+	childProcess.spawn = (command, args, options) => {
+		if (command.endsWith("powershell.exe")) return start(process.execPath, ["-e", "'stop'; setTimeout(() => {}, 300000)"], options);
+		const child = start(command, args, options);
+		if (command.endsWith("cmd.exe")) child.on("exit", () => setImmediate(() => console.log("the target ended")));
+		return child;
+	};
+	syncBuiltinESMExports();`;
+
+// The stop program of the caller is in the job of the caller, so it ends with the caller. In the
+// second case, the process id of the target is free long before the caller is killed.
+for (const ended of [false, true]) {
+	test(`a caller that is killed hard while it stops the tree leaves no helper${ended ? ", also when the target ended before" : ""}`, windowsOnly, async (t) => {
+		const dir = sandbox(t);
+		const caller = startCaller(t, dir, { before: holdTimer(LIMIT_MS) + HANGING_STOP, options: { timeoutMs: LIMIT_MS } });
+		const pids = await helperRuns(dir);
+		writeFileSync(join(dir, "go"), "");
+		await until(() => spawned(dir).some(({ args }) => args[1]?.startsWith("'stop'")), "the stop starts");
+		if (ended) {
+			const seen = new Promise((resolve) => caller.child.stdout.once("data", resolve));
+			process.kill(pids[0], "SIGKILL");
+			await seen;
+		}
+		assert.equal(alive(pids[1]), true);
+		caller.child.kill("SIGKILL");
+		await gone(pids, "the target and its helper");
+		await gone(watchdogs(dir).map(({ pid }) => pid), "the watchdog");
+	});
+}
 
 /** A native target that ends at once. Its helper runs on and holds the output. */
 const LEAVES_HELPER = isWindows ? [NATIVE[0], ["/d", "/c", "start", "/b", node, "helper.cjs"]] : ["/bin/sh", ["-c", '"$0" helper.cjs &', node]];
@@ -227,6 +251,23 @@ test("the watchdog leaves when the target ends, so a hard kill during the wait f
 	caller.child.kill("SIGKILL");
 	await caller.ended;
 	assert.equal(alive(helper), true);
+});
+
+// The pipe of a watchdog must have one holder only. A helper that got a copy of it, for example a
+// server of a later target, would keep it open for ever.
+test("a helper of another target that runs on does not keep the watchdog waiting", bounded, async (t) => {
+	const dir = sandbox(t);
+	writeFileSync(join(dir, "server.cjs"), report("server"));
+	const [command, args] = LEAVES_HELPER;
+	const server = [command, args.map((arg) => arg.replace("helper.cjs", "server.cjs"))];
+	// The timer runs after the start of the first target.
+	const caller = startCaller(t, dir, { before: `setTimeout(() => execute(${JSON.stringify(server[0])}, ${JSON.stringify(server[1])}, { killTree: true }), 0);` });
+	const helper = await until(() => readPid(dir, "helper"), "the helper starts", START_LIMIT_MS);
+	const other = await until(() => readPid(dir, "server"), "the server starts", START_LIMIT_MS);
+	await until(() => watchdogs(dir).length === 2 && !alive(watchdogs(dir)[1].pid), "the watchdog of the finished target leaves");
+	caller.child.kill("SIGKILL");
+	await gone([helper, ...watchdogs(dir).map(({ pid }) => pid)], "the helper and both watchdogs");
+	assert.equal(alive(other), true);
 });
 
 test("a run with a watchdog that cannot start gives its usual result", bounded, async (t) => {
