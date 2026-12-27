@@ -1,30 +1,33 @@
 // Adapter: Google Antigravity (`agy`).
 //
-// Flags come from `agy --help` (1.5.13), read on 2026-11-20:
-//   -p <prompt>            print mode: one prompt, one run
-//   --output-format json   one JSON object on stdout
+// Flags come from `agy --help` (1.5.13 and 1.6.4), read on 2026-11-20 and 2026-12-27:
+//   --print ""             print mode. The text is empty: the prompt is on stdin
+//   --input-format stream-json   one JSON message for each line of stdin, one turn
+//                          for each message. It needs the output format below
+//   --output-format stream-json  one event for each line. The last one is `result`
 //   --print-timeout <d>    time limit of the run, a Go duration such as 600s
 //   --mode                 plan (advice only) | accept-edits (write)
 //   --settings <json|path> settings for this session only, never saved
 //   --conversation <id>    continue a conversation
 //   --json-schema <path>   JSON Schema (a path or the schema text)
-// The prompt is an argument of `-p`, so it is limited in length. A longer
-// prompt is refused. The `stream-json` mode would lift this limit. It is a
-// later extension.
+// The prompt is on stdin and not an argument of `-p`. So other programs do not see
+// it in the process list, and the command line length of Windows does not limit it.
+// `stream-json` input needs version 1.1.15 or later (change log of the program).
 //
-// Verified by live runs (H3): `-p` takes the prompt, `--conversation` resumes,
-// `--json-schema` fills `structured_output`, and `--mode accept-edits` writes.
+// Verified by live runs: `--conversation` resumes, `--json-schema` fills
+// `structured_output`, and `--mode accept-edits` writes (H3). With the prompt on
+// stdin, read access, resume and schema gave the same result object, and a prompt
+// of 28,713 characters arrived complete (1.6.4, 2026-12-27).
 //
 // `agy` installs to %LOCALAPPDATA%\agy\bin and may be missing from PATH in a
 // shell that started before the install.
 
 import { join } from "node:path";
 import { DispatchError } from "../envelope.mjs";
-import { deniedActions, failureCode, parseJsonLoose, pickNumber, pickString, tailText } from "../parse.mjs";
+import { deniedActions, failureCode, parseJsonLines, parseJsonLoose, pickNumber, pickString, tailText } from "../parse.mjs";
 import { EFFORTS } from "../request.mjs";
 import { resolveNamed } from "../resolve.mjs";
 
-export const MAX_PROMPT_CHARS = 24000;
 // Read access is "--mode plan" plus session deny rules for each action that can
 // change or send something. Live evidence (H3, version 1.5.13, 2026-11-20):
 //  - Plan mode alone is advice to the model. A forceful prompt ran `npm test`
@@ -50,6 +53,10 @@ export const MAX_PROMPT_CHARS = 24000;
 //    call reached these two rules: the MCP rule stopped the browser before.
 //  - "unsandboxed(*)" is not here: the program ignores it as an invalid rule, and
 //    "command(*)" covers it.
+//  - NOT covered: the tools `list_resources` and `read_resource` read a resource of
+//    an MCP server of the user, and "mcp(*)" does not stop them. No rule name that
+//    was tried does. `toolPermission: "strict"` does not help: it refuses
+//    `read_file` too, also with an allow rule. See docs/safety.md.
 // So a read run can read and search files. It cannot run a command, write a file
 // or call an MCP tool. The `search_web` tool stays: no permission action covers it.
 // "--settings" is for the session only and is not saved.
@@ -72,29 +79,24 @@ const adapter = {
 	buildInvocation(request) {
 		const modeArgs = MODE_ARGS[request.access];
 		if (!modeArgs) throw new DispatchError("usage", `Unknown access mode "${request.access}".`);
-		if (request.prompt.length > MAX_PROMPT_CHARS) {
-			throw new DispatchError(
-				"prompt-too-long",
-				`The prompt has ${request.prompt.length} characters. The limit for Antigravity is ${MAX_PROMPT_CHARS}. Write a shorter brief and name files to read.`,
-			);
-		}
-		const args = ["-p", request.prompt, "--output-format", "json", "--print-timeout", `${request.timeoutSec}s`];
+		const args = ["--print", "", "--input-format", "stream-json", "--output-format", "stream-json", "--print-timeout", `${request.timeoutSec}s`];
 		if (request.model) args.push("--model", request.model);
 		if (request.effort) args.push("--effort", request.effort);
 		args.push(...modeArgs);
 		if (request.resume) args.push("--conversation", request.resume);
 		if (request.schema) args.push("--json-schema", request.schema.path);
-		return { args, stdin: null, tempFiles: [] };
+		const message = { event: "user", message: { content: request.prompt } };
+		return { args, stdin: `${JSON.stringify(message)}\n`, tempFiles: [] };
 	},
 
 	parseOutput(result, ctx) {
-		const object = parseJsonLoose(result.stdout);
-		if (!object || Array.isArray(object)) {
+		const object = resultObject(result.stdout);
+		if (!object) {
 			const text = `${result.stderr}\n${result.stdout}`;
 			if (result.code !== 0) {
 				return failure(failureCode(text), `Antigravity exited with code ${result.code}. ${tailText(text)}`);
 			}
-			return failure("bad-output", "Antigravity did not print one JSON object on stdout.");
+			return failure("bad-output", "Antigravity did not print a result on stdout.");
 		}
 
 		// After a resume, the program repeats the structured output of an earlier turn
@@ -164,6 +166,18 @@ const adapter = {
 		},
 	},
 };
+
+/**
+ * The result of a run: the `result` of the last `result` event. The same object
+ * without an event around it is the output of `--output-format json`.
+ * A stream that stopped early has no result. Then no other event may take its place.
+ */
+function resultObject(stdout) {
+	const event = parseJsonLines(stdout).findLast((line) => line.event === "result");
+	if (event) return event.result ?? null;
+	const object = parseJsonLoose(stdout);
+	return object && !Array.isArray(object) && !object.event ? object : null;
+}
 
 function failure(code, message) {
 	return { ok: false, text: "", session_id: null, usage: null, structured: null, cost_usd: null, model: null, error: { code, message } };

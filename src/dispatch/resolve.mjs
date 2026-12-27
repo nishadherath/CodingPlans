@@ -106,6 +106,39 @@ export function codexCandidates(env = process.env) {
 	return dedupe(found);
 }
 
+/**
+ * The way to start a ZCode program file: this Node program, with two variables set.
+ * An adapter cannot give variables to a run, so a one-line module sets them before
+ * the program starts. A value that the user has set stays.
+ *
+ *  - ZCODE_BUILTIN_PROVIDER_CONFIG_FILE: the copy of the program in the desktop app
+ *    looks for its provider list in a folder that the app does not have, and it
+ *    stops (0.18.4, 2026-12-27). The app itself gives the path in this variable.
+ *  - ZCODE_MODEL_RETRY_MAX_RETRIES: the program tries a refused request 11 times. At
+ *    a usage limit that takes about 6 minutes, and the caller then gets `timeout`
+ *    and not `usage-limit`. Three retries take about 15 seconds.
+ */
+export function launchZcode(file) {
+	if (!/\.[cm]?js$/i.test(file)) return { command: file, prefixArgs: [] };
+	const values = { ZCODE_MODEL_RETRY_MAX_RETRIES: "3" };
+	const config = join(dirname(file), "..", "config", "provider", "zcode-builtin.json");
+	if (existsSync(config)) values.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE = config;
+	const code = `for(const[k,v]of Object.entries(${JSON.stringify(values)}))process.env[k]??=v`;
+	return { command: process.execPath, prefixArgs: [`--import=data:text/javascript,${encodeURIComponent(code)}`, file] };
+}
+
+/**
+ * ZCode has no program on PATH. The desktop app holds it at
+ * `%LOCALAPPDATA%\Programs\ZCode\resources\glm\zcode.cjs`. Only Windows was
+ * checked. On another system, HARNESS_DISPATCH_ZCODE_PATH names the file.
+ */
+export function resolveZcode(env = process.env) {
+	if (!isWindows) return undefined;
+	const local = env.LOCALAPPDATA || join(homeOf(env), "AppData", "Local");
+	const file = join(local, "Programs", "ZCode", "resources", "glm", "zcode.cjs");
+	return existsSync(file) ? { ...launchZcode(file), via: "zcode-desktop" } : undefined;
+}
+
 /** Remove a candidate that has the same command and arguments as an earlier one. */
 function dedupe(candidates) {
 	const seen = new Set();
@@ -226,13 +259,15 @@ export async function diagnose(adapter, env = process.env, { exec, versionCache 
 		if (!isAbsolute(override)) {
 			return { state: "usage", message: `${variable} must be an absolute path. Got a relative path.` };
 		}
-		if (!isExecutableFile(override)) {
+		// An adapter whose program is a script says how to start the file.
+		const launch = adapter.launch?.(override) ?? { command: override, prefixArgs: [] };
+		if (!existsSync(override) || !isExecutableFile(launch.command)) {
 			return { state: "not-installed", message: `${variable} names a file that does not exist or cannot run.` };
 		}
 		if (isWindows && /\.(?:cmd|bat)$/i.test(override)) {
 			return { state: "not-startable", message: `${variable} names a shell script. Name a real executable.` };
 		}
-		return { state: "ok", command: override, prefixArgs: [], via: "env" };
+		return { state: "ok", ...launch, via: "env" };
 	}
 
 	const candidates = adapter.candidates ? adapter.candidates(env) : [adapter.resolve(env)].filter(Boolean);

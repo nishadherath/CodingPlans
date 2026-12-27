@@ -16,8 +16,8 @@ import { fixture, makeCtx, makeRequest, makeResult } from "./helpers.mjs";
 const SCHEMA_TEXT = '{ "type": "object" }';
 const schema = { path: "/abs/schema.json", text: SCHEMA_TEXT };
 
-test("the registry lists the three version 1 targets", () => {
-	assert.deepEqual(TARGET_IDS, ["claude", "codex", "antigravity"]);
+test("the registry lists the targets", () => {
+	assert.deepEqual(TARGET_IDS, ["claude", "codex", "antigravity", "zcode"]);
 	assert.equal(getHarness("codex"), codex);
 	assert.equal(getHarness("nope"), undefined);
 	for (const adapter of HARNESSES) {
@@ -203,7 +203,8 @@ test("codex authCheck", () => {
 
 // ----------------------------------------------------------- antigravity
 
-const AGY_TAIL = ["--output-format", "json", "--print-timeout", "600s"];
+const AGY_STREAM = ["--print", "", "--input-format", "stream-json", "--output-format", "stream-json"];
+const AGY_TAIL = [...AGY_STREAM, "--print-timeout", "600s"];
 const AGY_READ = ["--mode", "plan", "--settings", '{"permissions":{"deny":["command(*)","write_file(*)","mcp(*)","execute_url(*)","read_url(*)"]}}'];
 
 const agyTable = [
@@ -212,30 +213,53 @@ const agyTable = [
 	// A deny rule wins over an allow rule, so read access denies every command.
 	// Live evidence (1.6.4, 2026-12-27): plan mode let `write_file` and an allowed MCP
 	// tool write a file. The other deny rules stop them, also in a sub-agent.
-	["read-only default", {}, ["-p", "Say OK.", ...AGY_TAIL, ...AGY_READ]],
-	["write", { access: "write" }, ["-p", "Say OK.", ...AGY_TAIL, "--mode", "accept-edits"]],
+	["read-only default", {}, [...AGY_TAIL, ...AGY_READ]],
+	["write", { access: "write" }, [...AGY_TAIL, "--mode", "accept-edits"]],
 	[
 		"model and effort",
 		{ model: "gemini-4-neon-high", effort: "max", timeoutSec: 90 },
-		["-p", "Say OK.", "--output-format", "json", "--print-timeout", "90s", "--model", "gemini-4-neon-high", "--effort", "max", ...AGY_READ],
+		[...AGY_STREAM, "--print-timeout", "90s", "--model", "gemini-4-neon-high", "--effort", "max", ...AGY_READ],
 	],
-	["resume and schema", { resume: "conv-1", schema }, ["-p", "Say OK.", ...AGY_TAIL, ...AGY_READ, "--conversation", "conv-1", "--json-schema", "/abs/schema.json"]],
+	["resume and schema", { resume: "conv-1", schema }, [...AGY_TAIL, ...AGY_READ, "--conversation", "conv-1", "--json-schema", "/abs/schema.json"]],
 ];
 
 for (const [name, overrides, expected] of agyTable) {
 	test(`antigravity buildInvocation: ${name}`, () => {
 		const invocation = antigravity.buildInvocation(makeRequest({ to: "antigravity", ...overrides }), makeCtx());
 		assert.deepEqual(invocation.args, expected);
-		assert.equal(invocation.stdin, null);
+		assert.equal(invocation.stdin, '{"event":"user","message":{"content":"Say OK."}}\n');
 	});
 }
 
-test("antigravity refuses a prompt of more than 24000 characters", () => {
-	assert.doesNotThrow(() => antigravity.buildInvocation(makeRequest({ prompt: "x".repeat(24000) }), makeCtx()));
-	assert.throws(
-		() => antigravity.buildInvocation(makeRequest({ prompt: "x".repeat(24001) }), makeCtx()),
-		(error) => error instanceof DispatchError && error.code === "prompt-too-long",
-	);
+// One line of stdin is one turn, so a line break of the prompt must stay inside the JSON text.
+test("antigravity: a long prompt with line breaks is one line on stdin, and not on the command line", () => {
+	const prompt = `SECRET-MARK "quoted"\r\nline two\n${"x".repeat(100_000)}`;
+	const { args, stdin } = antigravity.buildInvocation(makeRequest({ to: "antigravity", prompt }), makeCtx());
+	assert.equal(stdin.indexOf("\n"), stdin.length - 1);
+	assert.equal(JSON.parse(stdin).message.content, prompt);
+	assert.ok(!args.join(" ").includes("SECRET-MARK"));
+});
+
+test("antigravity real output: the result event of a stream, with a schema and read access", () => {
+	const parsed = antigravity.parseOutput(makeResult({ stdout: fixture("antigravity", "real-stream-read-schema.stdout.jsonl") }));
+	assert.equal(parsed.ok, true);
+	assert.deepEqual(parsed.structured, { code_word: "HERON-1", resource_word: "WORD-1", tail_word: "OSPREY" });
+	assert.equal(parsed.usage.total_tokens, 53607);
+	assert.equal(parsed.usage.cache_read_tokens, 249679);
+	assert.equal(parsed.session_id, "00000000-0000-4000-8000-000000000001");
+});
+
+test("antigravity: a stream with no result event is bad-output, and a step is not the answer", () => {
+	const cut = fixture("antigravity", "real-stream-read-schema.stdout.jsonl").split("\n").filter((line) => !line.includes('"event":"result"')).join("\n");
+	assert.equal(antigravity.parseOutput(makeResult({ stdout: cut })).error.code, "bad-output");
+	assert.equal(antigravity.parseOutput(makeResult({ code: 1, stdout: cut, stderr: "quota exceeded" })).error.code, "usage-limit");
+});
+
+test("antigravity real output: an error result in a stream", () => {
+	const parsed = antigravity.parseOutput(makeResult({ code: 1, stdout: fixture("antigravity", "real-stream-error.stdout.jsonl") }));
+	assert.equal(parsed.ok, false);
+	assert.equal(parsed.error.code, "target-error");
+	assert.match(parsed.error.message, /missing the "message" field/);
 });
 
 test("antigravity parseOutput: success maps thinking tokens to reasoning tokens", () => {
