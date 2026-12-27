@@ -3,11 +3,12 @@
 This document lists each command and flag of `hd`, the result envelope, and the error codes.
 Back to the [README](../README.md). Install first: [install](install.md). Safety: [safety](safety.md).
 
-In this document, `hd` means one of these two commands. They behave the same.
+In this document, `hd` means one of these commands. They behave the same.
 
 ```powershell
 node bin/harness-dispatch.mjs <command> ...                       # in this repository
 node <skill folder>/scripts/hd.mjs <command> ...                  # the installed skill
+npx --allow-git=all --yes github:nishadherath/CodingPlans#v0.6.0 <command> ...   # without a clone
 ```
 
 `stdout` holds one JSON object and one newline. Diagnostics go to `stderr`.
@@ -23,7 +24,7 @@ node <skill folder>/scripts/hd.mjs <command> ...                  # the installe
 |---|---|---|
 | `hd run --to <id> ...` | Send a task to a target. | Yes |
 | `hd list` | Each target, its program, how it was found, its version. | No |
-| `hd doctor [--to <id>]` | Installed, startable, signed in. | No |
+| `hd doctor [--to <id>] [--env <value>]` | Installed, startable, signed in, version proved. | No |
 | `hd models --to <id>` | Model ids. Only Antigravity can list them. For the others the result says so. | No |
 | `hd help` | Print the help. | No |
 | `hd --version` | Print the version (`0.5.0`). | No |
@@ -32,6 +33,7 @@ node <skill folder>/scripts/hd.mjs <command> ...                  # the installe
 Target ids: `claude`, `codex`, `antigravity`.
 
 `doctor` sets `authenticated` to `true`, `false` or `null`. `null` means that the target has no sign-in check. Antigravity has none, so its value is `null`.
+`proof` says if a live run proved the read access of the installed version: `{ "version", "date", "matches" }`. `matches` is `true` for the same version, `false` for another version or a target with no proof, and `null` when the installed version is not known. A `false` adds a note. It does not change `ok` or the exit code. It is not an error: it means that nobody tested this version.
 The exit code of `doctor` follows the worst target: 3 when a target is not available, 1 when a target is not signed in or too slow to answer, else 0.
 
 `hd list` and `hd doctor` ask each target for its version. They ask all targets at the same time. A first start of a target can be slow (52 seconds were seen for `agy`). So `hd` waits up to 60 seconds, and tries one more time after a timeout. A target that does not answer in time on both tries is `"probe": "slow"` with `"startable": null` (unknown). It is not "not startable". Run the command again: the second run is usually fast. `probe` is `"ok"` or `"failed"` for a target that answered. When a second copy of Codex is too slow, `doctor` says that it was left out of the version comparison.
@@ -53,6 +55,7 @@ The exit code of `doctor` follows the worst target: 3 when a target is not avail
 | `--max-chars <n>` | Cut `text` to this length. | 20000 |
 | `--out <file>` | Also write the envelope to this file. | none |
 | `--max-cost <usd>` | Cost cap for Claude Code only. See [the cost cap](#the-cost-cap). | no cap |
+| `--env <all\|base[,NAME...]>` | The environment of the target. See [the environment of the target](#the-environment-of-the-target). | `all` |
 
 A flag can be given one time only. `--flag=value` is accepted.
 
@@ -195,6 +198,14 @@ If `hd` cannot write the file, the result and the exit code do not change.
 
 A token or cost total is `null` when no run reported that value. `cost_usd` adds only the runs that reported a cost. `runs_with_cost` gives their number.
 To turn the record off, or to move it, use the [environment variables](#environment-variables). To erase it, delete the file.
+
+## The environment of the target
+
+By default the target gets each environment variable of the caller. This includes API keys of other vendors and the session variables of the calling harness.
+`--env base` gives the target only what a program needs to start and to find its sign-in: system folders, the user profile, locale, terminal, certificate paths, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the `HARNESS_DISPATCH_*` variables.
+`--env base,HTTPS_PROXY,MY_NAME` adds names. Give names only, with no value. A name that does not exist is ignored.
+Add the proxy variables on a machine behind a proxy. Add the key variable when a target signs in with a key, for example `ANTHROPIC_API_KEY`.
+Test it first, with no model call: `hd doctor --to <id> --env base`. Antigravity has no sign-in check: use a short task.
 
 ## Environment variables
 

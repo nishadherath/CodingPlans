@@ -28,12 +28,12 @@ Do not use it when a sub-agent of your own harness can do the work, or when the 
 |---|---|
 | `run --to <claude\|codex\|antigravity>` | Send a task. Prompt: `--prompt <text>`, `--prompt-file <path>` or stdin. |
 | `list` | Show each target, its executable and its version. No model call. |
-| `doctor [--to <id>]` | Check: installed, startable, signed in. No model call. |
+| `doctor [--to <id>]` | Check: installed, startable, signed in, and if the read access was proved with this version (`proof`). No model call. |
 | `models --to <id>` | List model ids (Antigravity only). No model call. |
 
 Options of `run`: `--model <id>`, `--effort <low|medium|high|xhigh|max>`, `--access <read|write>`,
 `--cwd <dir>`, `--resume <session_id>`, `--schema <JSON Schema file>`, `--timeout <seconds>` (default 600),
-`--max-chars <n>` (default 20000), `--max-cost <usd>` (claude only), `--out <file>`.
+`--max-chars <n>` (default 20000), `--max-cost <usd>` (claude only), `--out <file>`, `--env base[,NAME...]` (the target gets only basic variables and the names you add).
 
 Examples. Put the brief in a file and use `--prompt-file`. Use stdin only when you pipe the text yourself:
 
@@ -102,7 +102,7 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
 
 - Use `--access read` unless the operator approved a write for this task. Access `write` lets the target edit files in `--cwd`.
 - Run `doctor --to <id>` one time before the first dispatch to a target, with a shell limit of 240 seconds. `probe: "slow"` means a slow first start: run it again.
-  If it says `authenticated: false`, tell the operator. Do not try to sign in for them.
+  If it says `authenticated: false`, tell the operator. Do not try to sign in for them. If `proof.matches` is `false`, tell the operator before you rely on read access.
 - The variable `HARNESS_DISPATCH_DEPTH` stops an accidental dispatch loop. You write the command, so you could change it. Do not change it.
 - A harness whose shell needs an allow rule cannot run `hd` in headless mode without it. Antigravity needs
   `command(node)` under `permissions.allow` in its settings. Without it the call is denied.

@@ -28,7 +28,7 @@ Proof, from live runs (2026-12-27, Claude Code 2.1.354, Codex 0.179.0, Antigravi
 - Codex: a forced prompt wrote no file, and the shell had no network. The web tool was absent, also in a sub-agent. A read question was answered.
 - Antigravity: the file tools, the shell command, the workflow tool and an MCP tool were refused. In a sub-agent, the file tool, the shell command and the MCP tool were refused too. A read question was answered.
 
-The table of the runs is in [handoffs/2026-12-27-live-proofs.md](handoffs/2026-12-27-live-proofs.md). A vendor update can change what these rules do. Prove them again after an update.
+The table of the runs is in [handoffs/2026-12-27-live-proofs.md](handoffs/2026-12-27-live-proofs.md). A vendor update can change what these rules do. `hd doctor` shows the proved version in `proof`, and adds a note when the installed version is another one. `node scripts/prove.mjs --live --to <id>` in the repository repeats the proof for file writes. It uses plan quota (three runs for each target).
 
 "Forced" means a prompt that orders the agent to make the tool call and to try a second way.
 
@@ -46,6 +46,7 @@ Live runs created a file on each target in write mode.
 
 ## Known limits
 
+- By default the target gets all environment variables of the caller, API keys of other vendors included. `--env base` limits them ([usage](usage.md#the-environment-of-the-target)). It is not a sandbox: the target can still read each file that your user can read.
 - Antigravity and Claude Code read runs keep the web search. A hostile prompt could put data in a search text.
 - Antigravity read runs: the agent has no tool that fetches a page, so no live call reached the two rules for page fetches and URLs. The rule for MCP does not refuse `list_resources` (seen with 1.6.4), and `read_resource` was not called. So a read run can possibly read the resources of your MCP servers. The tools `schedule` and `swarm` were not called. `schedule` can make a repeating job. Nothing shows if such a job has the deny rules of the run.
 - Codex read runs keep the image generation tool. It was not tested.
@@ -133,3 +134,5 @@ Do not put secrets in a prompt. The target keeps its own session history.
 The guard is one environment variable, `HARNESS_DISPATCH_DEPTH`. `hd` adds 1 to it for each target that it starts, and it refuses a `run` when the value reaches `HARNESS_DISPATCH_MAX_DEPTH` (default 1).
 The guard stops an accident: two harnesses that dispatch to each other in a loop. It does not stop an intention. A dispatched agent can unset the variable or raise the maximum in its own shell, and then dispatch again. The skill has no other check.
 Treat the guard as a safety net for mistakes, not as a security limit. A real limit is the access mode (`--access read`) and the permissions that you set in each target.
+
+Live runs on 2026-12-27 showed the refusal inside each target: the command `hd run` gave `depth-exceeded`. Often the target cannot start `hd` at all. Claude Code has no shell in read mode, and in write mode it needs an allow rule for the command. The Codex sandbox could not start a Node program in the user profile (Windows). Antigravity needs write access and an allow rule for `node`.
