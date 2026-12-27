@@ -27,6 +27,7 @@ let __ns_src_dispatch_harnesses_index_mjs;
 let __ns_src_util_windows_tree_mjs;
 let __ns_src_util_exec_mjs;
 let __ns_src_dispatch_logs_mjs;
+let __ns_src_dispatch_proved_mjs;
 let __ns_src_dispatch_usage_mjs;
 let __ns_src_dispatch_index_mjs;
 let __ns_src_dispatch_cli_mjs;
@@ -360,7 +361,68 @@ function withDepth(env = process.env) {
 	const { depth } = readDepth(env);
 	return { ...env, [DEPTH_VAR]: String(depth + 1) };
 }
-return { DEPTH_VAR, MAX_DEPTH_VAR, readDepth, checkDepth, withDepth };
+
+// ------------------------------------------------ the limited environment (`--env`)
+//
+// Why: a target gets the environment of the caller. That holds the API keys of
+// other vendors and the session variables of the calling harness (finding F7).
+// `--env base` gives the target only the names below, and `--env base,NAME` adds
+// names. It is a list of names to keep, not to remove: a list to remove misses each
+// new key, as a list of denied tools misses each new tool.
+//
+// The base list holds what a program needs to start and to find its own sign-in:
+// system folders, the user profile, locale, terminal and certificate paths. No
+// name in it is a usual place for a secret. The proxy variables are not in it,
+// because a proxy URL can hold a password: a machine behind a proxy must add them.
+// A shell of the target can still read each file of the user, so this limits what
+// a target gets by accident. It is not a sandbox.
+
+const BASE_NAMES = [
+	// Windows: without SystemRoot, sockets and PowerShell do not work.
+	"SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+	"USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "USERDOMAIN", "COMPUTERNAME", "PUBLIC", "ALLUSERSPROFILE",
+	"APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432",
+	"CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432", "PSModulePath", "TEMP", "TMP",
+	// POSIX. The bus address and the runtime folder lead to the key store of the desktop.
+	"HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
+	"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+	// Both.
+	"PATH", "TERM", "TZ", "LANG", "LANGUAGE", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+	// The folder that holds the settings and the sign-in of a target. Without it, a
+	// user who moved the folder would run the target with a different account.
+	"CLAUDE_CONFIG_DIR", "CODEX_HOME",
+];
+// The settings of hd itself (the depth guard needs them), and the locale names.
+const BASE_PREFIXES = ["HARNESS_DISPATCH_", "LC_"];
+
+/**
+ * Read the value of `--env`.
+ *
+ * An error message never repeats a name: a caller can write `NAME=secret` here by
+ * mistake, and the message goes into the envelope and the logs of the caller.
+ *
+ * @param {string} [value]  "all", or "base" with more names after commas.
+ * @returns {{ keep: string[] | null } | { error: string }}  `keep` null: no limit.
+ */
+function parseEnvLimit(value) {
+	if (value === undefined || value.trim() === "all") return { keep: null };
+	const [mode, ...names] = value.split(",").map((item) => item.trim());
+	if (mode !== "base") return { error: '--env must be "all", or "base" with optional names after it, for example base,HTTPS_PROXY.' };
+	const bad = names.findIndex((name) => !/^[A-Za-z_][\w.()-]*$/.test(name));
+	if (bad >= 0) return { error: `--env: item ${bad + 2} of the list is not a variable name. Give names only, with no value.` };
+	return { keep: names };
+}
+
+/**
+ * The part of an environment that `--env base` keeps.
+ * Windows names have no case: `Path` and `PATH` are one variable there.
+ */
+function limitEnv(env, keep = [], platform = process.platform) {
+	const fold = (name) => (platform === "win32" ? name.toUpperCase() : name);
+	const names = new Set([...BASE_NAMES, ...keep].map(fold));
+	return Object.fromEntries(Object.entries(env).filter(([name]) => names.has(fold(name)) || BASE_PREFIXES.some((prefix) => fold(name).startsWith(prefix))));
+}
+return { DEPTH_VAR, MAX_DEPTH_VAR, readDepth, checkDepth, withDepth, parseEnvLimit, limitEnv };
 })();
 
 // ======================================================================
@@ -373,6 +435,7 @@ __ns_src_dispatch_request_mjs = (() => {
 // prompt and the schema file, and passes their text in.
 
 
+const { parseEnvLimit } = __ns_src_dispatch_guard_mjs;
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const ACCESS_MODES = ["read", "write"];
@@ -401,7 +464,7 @@ function positiveAmount(value) {
  *
  * @param {object} raw
  *   Strings from the command line: to, model, effort, access, cwd, resume,
- *   timeout, maxChars, maxCost, out. `prompt` is the final prompt text. `schema` is
+ *   timeout, maxChars, maxCost, env, out. `prompt` is the final prompt text. `schema` is
  *   `{ path, text }` or undefined.
  * @param {object} options
  * @param {string[]} options.targets  Known target ids.
@@ -452,6 +515,9 @@ function validateRequest(raw, { targets, cwd }) {
 		if (maxCostUsd === undefined) return usage("--max-cost must be a positive number of USD, for example 0.5.");
 	}
 
+	const envLimit = parseEnvLimit(raw.env);
+	if (envLimit.error) return usage(envLimit.error);
+
 	return {
 		request: {
 			to: raw.to,
@@ -465,6 +531,7 @@ function validateRequest(raw, { targets, cwd }) {
 			timeoutSec,
 			maxChars,
 			maxCostUsd,
+			envKeep: envLimit.keep,
 			out: raw.out ? resolve(cwd, raw.out) : null,
 		},
 	};
@@ -2436,6 +2503,55 @@ return { LOG_DAYS_DEFAULT, logDays, defaultUserKey, logFolderName, ensureLogFold
 })();
 
 // ======================================================================
+// src/dispatch/proved.mjs
+__ns_src_dispatch_proved_mjs = (() => {
+// The proved versions: for each target, the version for which live runs showed
+// that read access cannot write.
+//
+// Why a table: the flags of an adapter are a claim about a program of another
+// vendor. An update can break the claim with no error (Antigravity 1.5.13 to
+// 1.6.4: plan mode did not refuse `write_file` any more). `hd doctor` compares
+// the installed version with this table and says when nobody proved it.
+//
+// How to change a line: run `node scripts/prove.mjs --live --to <id>` (it uses plan
+// quota). It prints the new line when each check passed. A person copies it here.
+// The script does not do it: a proof is a decision, and the diff shows it.
+//
+// A target with no line has no proof. `hd doctor` says that too.
+
+const PROVED = {
+	claude: { version: "2.1.354", date: "2026-12-27" },
+	codex: { version: "0.179.0", date: "2026-12-27" },
+	antigravity: { version: "1.6.4", date: "2026-12-27" },
+};
+
+/**
+ * Compare an installed version with the table.
+ *
+ * The comparison is exact. A higher version is not better here: each version is
+ * a different program, and only one was tested.
+ *
+ * @param {string} id
+ * @param {string | null} installed  null: the version is not known.
+ * @param {object} [table]  A test replaces it.
+ * @returns {{ version: string | null, date: string | null, matches: boolean | null }}
+ *   `matches` is null when the installed version is not known, false when it is a
+ *   different one or when the target has no proof.
+ */
+function proofFor(id, installed, table = PROVED) {
+	const entry = Object.hasOwn(table, id) ? table[id] : null;
+	if (!entry) return { version: null, date: null, matches: false };
+	return { version: entry.version, date: entry.date, matches: installed ? installed === entry.version : null };
+}
+
+/** The line of the table for a new proof, as text to copy. */
+function provedLine(id, version, date) {
+	return `\t${/^[A-Za-z_$][\w$]*$/.test(id) ? id : JSON.stringify(id)}: { version: ${JSON.stringify(version)}, date: ${JSON.stringify(date)} },`;
+}
+return { PROVED, proofFor, provedLine };
+})();
+
+// ======================================================================
 // src/dispatch/usage.mjs
 __ns_src_dispatch_usage_mjs = (() => {
 // The use record: one JSON line for each run that started a target program.
@@ -2569,9 +2685,10 @@ __ns_src_dispatch_index_mjs = (() => {
 
 const { execute } = __ns_src_util_exec_mjs;
 const { SCHEMA, buildEnvelope, errorEnvelope, DispatchError, truncateText } = __ns_src_dispatch_envelope_mjs;
-const { checkDepth, withDepth } = __ns_src_dispatch_guard_mjs;
+const { checkDepth, limitEnv, withDepth } = __ns_src_dispatch_guard_mjs;
 const { HARNESSES, getHarness } = __ns_src_dispatch_harnesses_index_mjs;
 const { cleanupLogFolders, defaultUserKey, ensureLogFolder, logDays, logNamePattern } = __ns_src_dispatch_logs_mjs;
+const { proofFor } = __ns_src_dispatch_proved_mjs;
 const { PROBE_TIMEOUT_MS, PROCESS_VERSION_CACHE, diagnose, readVersion } = __ns_src_dispatch_resolve_mjs;
 const { recordUse } = __ns_src_dispatch_usage_mjs;
 
@@ -2596,6 +2713,17 @@ function defaultDeps() {
 			}
 		},
 	};
+}
+
+/**
+ * An exec that starts each program with the limited environment of `--env`.
+ * A version probe and a server list start the program of the target too, so a
+ * limit on the run alone would still hand every variable to it.
+ */
+function limitedExec(exec, env, keep) {
+	if (!keep) return exec;
+	const limited = limitEnv(env, keep);
+	return (command, args, options) => exec(command, args, { env: limited, ...options });
 }
 
 /** Read each temp file. A file that does not exist reads as null. */
@@ -2663,8 +2791,9 @@ async function runTask(request, deps, run) {
 	// Codex). A helper of any of them counts, so the note is made at the one place
 	// that each start passes.
 	let helperMayRun = false;
+	const start = limitedExec(deps.exec, deps.env, request.envKeep);
 	const exec = async (...call) => {
-		const result = await deps.exec(...call);
+		const result = await start(...call);
 		if (result?.helperMayRun) helperMayRun = true;
 		return result;
 	};
@@ -2728,7 +2857,7 @@ async function runTask(request, deps, run) {
 
 		const result = await exec(found.command, [...found.prefixArgs, ...invocation.args], {
 			cwd: request.cwd,
-			env: withDepth(deps.env),
+			env: withDepth(request.envKeep ? limitEnv(deps.env, request.envKeep) : deps.env),
 			timeoutMs: request.timeoutSec * 1000,
 			input: invocation.stdin ?? undefined,
 			killTree: true,
@@ -2812,14 +2941,19 @@ async function listTargets(overrides = {}) {
  * `authenticated` is true, false, or null (unknown: the target has no check).
  * The exit code follows the worst target: 3 not available, 1 not signed in or
  * too slow to answer (`probe: "slow"`).
+ * `proof` compares the version with the table of proved versions. It changes
+ * neither `ok` nor the exit code: an unproved version is a risk to weigh, not a
+ * fault, and a vendor update must not stop a caller that reads the exit code.
+ * With `envKeep` the programs start with the limited environment of `--env`.
  */
-async function doctor(selection, overrides = {}) {
+async function doctor(selection, overrides = {}, { envKeep = null } = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
+	deps.exec = limitedExec(deps.exec, deps.env, envKeep);
 	const adapters = selection ? [getHarness(selection)] : HARNESSES;
 	// In parallel, for the same reason as in `listTargets`. Each target has its own `check`.
 	const checks = await Promise.all(adapters.map(async (adapter) => {
 		const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
-		const check = { id: adapter.id, installed: found.state !== "not-installed", startable: false, probe: null, authenticated: null, version: null, notes: [] };
+		const check = { id: adapter.id, installed: found.state !== "not-installed", startable: false, probe: null, authenticated: null, version: null, proof: proofFor(adapter.id, null), notes: [] };
 		if (found.state !== "ok") {
 			check.notes.push(found.message);
 			return check;
@@ -2828,6 +2962,14 @@ async function doctor(selection, overrides = {}) {
 		check.startable = probe.startable;
 		check.probe = probe.probe;
 		check.version = probe.version;
+		check.proof = proofFor(adapter.id, probe.version);
+		if (check.proof.matches === false) {
+			check.notes.push(
+				check.proof.version === null
+					? `Read access of ${adapter.name} has no recorded live proof. See docs/safety.md.`
+					: `Read access was proved with ${adapter.name} ${check.proof.version} on ${check.proof.date}, not with the installed version ${probe.version}. An update can change what read access means. See docs/safety.md.`,
+			);
+		}
 		if (found.slowCopies > 0) {
 			check.notes.push(`${found.slowCopies} other ${found.slowCopies === 1 ? "copy" : "copies"} of ${adapter.name} did not answer --version in time. ${found.slowCopies === 1 ? "It was" : "They were"} left out of the version comparison.`);
 		}
@@ -2837,7 +2979,7 @@ async function doctor(selection, overrides = {}) {
 		else if (adapter.authCheck) {
 			const result = await deps.exec(found.command, [...found.prefixArgs, ...adapter.authCheck.args], { timeoutMs: 20_000, killTree: true });
 			check.authenticated = result.spawnError || result.timedOut ? null : adapter.authCheck.parse(result);
-			if (check.authenticated === false) check.notes.push(`${adapter.name} is not signed in. Sign in to it in a terminal.`);
+			if (check.authenticated === false) check.notes.push(`${adapter.name} is not signed in. Sign in to it in a terminal.${envKeep ? " This check used --env: a sign-in that comes from a variable needs its name in --env." : ""}`);
 		} else {
 			check.notes.push("This target has no sign-in status command. Authentication is unknown.");
 		}
@@ -2888,7 +3030,7 @@ __ns_src_dispatch_cli_mjs = (() => {
 
 
 const { VERSION, errorEnvelope } = __ns_src_dispatch_envelope_mjs;
-const { checkDepth } = __ns_src_dispatch_guard_mjs;
+const { checkDepth, parseEnvLimit } = __ns_src_dispatch_guard_mjs;
 const { TARGET_IDS } = __ns_src_dispatch_harnesses_index_mjs;
 const { dispatch, doctor, listModels, listTargets } = __ns_src_dispatch_index_mjs;
 const { validateRequest } = __ns_src_dispatch_request_mjs;
@@ -2903,8 +3045,10 @@ Usage:
          [--access <read|write>] [--cwd <dir>] [--resume <session_id>]
          [--schema <JSON Schema file>] [--timeout <seconds>]
          [--max-chars <n>] [--max-cost <usd>] [--out <file>]
+         [--env <all|base[,NAME...]>]
   hd list                       Targets, executable paths and versions.
-  hd doctor [--to <id>]         Installed, startable, signed in.
+  hd doctor [--to <id>] [--env <...>]
+                                Installed, startable, signed in, version proved.
   hd models --to <id>           Model ids, where the target can list them.
   hd usage                      Totals of past runs, by target and model.
   hd help | hd --version
@@ -2915,6 +3059,8 @@ Rules:
   - Access is read-only unless you pass --access write.
   - Defaults: --timeout 600, --max-chars 20000.
   - --max-cost works for the target claude only.
+  - --env base gives the target only the variables that a program needs to
+    start, and the names that you add. Default: all variables of the caller.
   - Exit codes: 0 done, 1 target failed, 2 bad usage, 3 target not available,
     4 depth guard refused.
 `;
@@ -2933,6 +3079,7 @@ const VALUE_FLAGS = {
 	"--timeout": "timeout",
 	"--max-chars": "maxChars",
 	"--max-cost": "maxCost",
+	"--env": "env",
 	"--out": "out",
 };
 
@@ -2940,7 +3087,7 @@ const VALUE_FLAGS = {
 const COMMAND_FLAGS = {
 	run: Object.keys(VALUE_FLAGS),
 	list: [],
-	doctor: ["--to"],
+	doctor: ["--to", "--env"],
 	models: ["--to"],
 	usage: [],
 };
@@ -3086,7 +3233,9 @@ async function runCommand(argv, io) {
 				throw new UsageError(`Unknown target "${flags.to}". Known targets: ${TARGET_IDS.join(", ")}.`);
 			}
 			if (command === "models" && flags.to === undefined) throw new UsageError("`hd models` needs --to <id>.");
-			const report = command === "doctor" ? await doctor(flags.to, deps) : await listModels(flags.to, deps);
+			const envLimit = parseEnvLimit(flags.env);
+			if (envLimit.error) throw new UsageError(envLimit.error);
+			const report = command === "doctor" ? await doctor(flags.to, deps, { envKeep: envLimit.keep }) : await listModels(flags.to, deps);
 			return emit(report, report.exit_code);
 		}
 
