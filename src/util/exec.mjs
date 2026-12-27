@@ -15,11 +15,13 @@
 //     helpers (npm launchers, shells, language servers). Killing only the
 //     direct child leaves them running and they keep the output pipes open.
 //     `killTree` and `execute` implement this rule for the dispatch engine.
-//     The same rule applies when a signal stops the caller: `withStopSignals`.
+//     The same rule applies when a signal stops the caller: `withStopSignals`,
+//     and when a hard kill stops it: watchdog.mjs.
 
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 
+import { startWatchdog } from "./watchdog.mjs";
 import { FOREIGN_ID, STILL_THERE, snapshotStop } from "./windows-tree.mjs";
 
 /**
@@ -52,6 +54,18 @@ const OUTPUT_WAIT_MS = 5000;
  * needs no other margin.
  */
 const OUTPUT_LIMIT_MS = 30_000;
+
+/**
+ * A probe (`--version`, a list call) has a limit of 60 seconds or less, and it usually
+ * ends in less than a second. Such a call gets its watchdog after this time, so most
+ * probes need none. A call with a longer limit is a run and gets it at once: a target
+ * can start helpers in its first second.
+ */
+const PROBE_LIMIT_MS = 60_000;
+const PROBE_ALONE_MS = 1000;
+
+/** The watchdog leaves this long after the last moment at which `execute` can need it. */
+const WATCHDOG_MARGIN_MS = 60_000;
 
 /**
  * The signals that a caller, a terminal or a service manager sends to end a
@@ -274,6 +288,10 @@ function stopWindowsTree(child, { env, started, snapshot, taskkill, aloneMs, lim
  * after a timeout was not confirmed. False is not a proof that none runs: a
  * process that left the tree and holds no output is not visible.
  *
+ * With `killTree`, a small process watches this one (watchdog.mjs). When this process
+ * is killed hard, it stops the tree of the child. It leaves when the child has ended:
+ * a helper that runs on after a finished task is left alone, as above.
+ *
  * After a stop signal (see `withStopSignals`) no child starts: the result then
  * has a `spawnError` with the code ECANCELED.
  *
@@ -311,12 +329,22 @@ export function execute(command, args = [], options = {}) {
 		let silence;
 		let outputLimit;
 		let killed = null;
+		let watchdog = null;
+		let watchdogTimer;
 		/** The end of the child itself: { code, signal }. Its output can still be open. */
 		let ended = null;
+
+		/** From here on, a hard end of this process needs no stop of the tree. */
+		const dismissWatchdog = () => {
+			clearTimeout(watchdogTimer);
+			watchdog?.leave();
+			watchdog = null;
+		};
 
 		const finish = (code, signal, spawnError = null) => {
 			if (settled) return;
 			settled = true;
+			dismissWatchdog();
 			clearTimeout(timer);
 			clearTimeout(grace);
 			clearTimeout(silence);
@@ -340,12 +368,14 @@ export function execute(command, args = [], options = {}) {
 			if (killed) return;
 			clearTimeout(silence);
 			clearTimeout(outputLimit);
+			clearTimeout(watchdogTimer);
 			if (tree) killed = killTree(child, { group, started });
 			else {
 				child.kill("SIGKILL");
 				killed = Promise.resolve(false);
 			}
 			killed.then((confirmed) => {
+				dismissWatchdog();
 				if (settled) return;
 				helperMayRun = !confirmed;
 				// A grandchild that survives can keep the pipes open. Do not wait for it.
@@ -374,6 +404,13 @@ export function execute(command, args = [], options = {}) {
 		}
 		started.to = Date.now();
 		running.add(stop);
+		if (tree && child.pid) {
+			const watchTree = () => {
+				watchdog = startWatchdog(child, { command, started, lifeMs: timeoutMs + KILL_LIMIT_MS + WATCHDOG_MARGIN_MS });
+			};
+			if (timeoutMs > PROBE_LIMIT_MS) watchTree();
+			else watchdogTimer = setTimeout(watchTree, PROBE_ALONE_MS);
+		}
 
 		timer = setTimeout(() => {
 			timedOut = true;
@@ -393,7 +430,12 @@ export function execute(command, args = [], options = {}) {
 
 		child.on("exit", (code, signal) => {
 			ended = { code, signal };
-			if (killed) return;
+			if (killed) {
+				// The stop still works on the helpers. The id of the child is free from now on.
+				watchdog?.ended(Date.now());
+				return;
+			}
+			dismissWatchdog();
 			// The task is finished. A late timeout would hide its result.
 			clearTimeout(timer);
 			outputLimit = setTimeout(leaveOutput, outputLimitMs);
@@ -442,8 +484,8 @@ export function execute(command, args = [], options = {}) {
  * wait for stdin for ever. A second signal changes nothing: the trees are
  * stopped, and the end has a time limit. (`timeout` sends its signal twice.)
  *
- * SIGKILL cannot be handled. Windows needs no handler here: it has no such
- * signals between processes, and a job object stops the direct child. `nohup`
+ * SIGKILL cannot be handled: the watchdog of `execute` stops the trees then. Windows
+ * needs no handler here: it has no such signals between processes. `nohup`
  * does not protect `hd`: Node sets each ignored signal back at its start.
  *
  * @template T

@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 
 import { execute, killTree, run } from "../../src/util/exec.mjs";
-import { powershellPath, snapshotStop } from "../../src/util/windows-tree.mjs";
+import { nativeChildren, powershellPath, snapshotStop } from "../../src/util/windows-tree.mjs";
 
 const node = process.execPath;
 
@@ -389,14 +389,14 @@ test("the snapshot way spares a program that is older than its parent id", windo
 });
 
 /** Start a program of "the user" that is younger than the tree, and run the snapshot way with a changed text. */
-async function snapshotWithYoung(t, root, started, change) {
+async function snapshotWithYoung(t, root, started, change, more = {}) {
 	const young = spawn(node, ["-e", "setTimeout(() => {}, 300000)"], { stdio: "ignore" });
 	t.after(() => young.kill());
 	const { command, args, env } = snapshotStop(root, started);
 	const program = args.pop();
 	const changed = change(program, young.pid);
 	assert.notEqual(changed, program);
-	const result = await execute(command, [...args, changed], { timeoutMs: 200_000, env });
+	const result = await execute(command, [...args, changed], { timeoutMs: 200_000, env: { ...env, ...more } });
 	return { code: result.code, stderr: result.stderr, young };
 }
 
@@ -420,6 +420,79 @@ test("the snapshot way spares a child of a later owner of the root id", windowsO
 		program.replaceAll(LIST, () => listWith(pid, root.pid)).replace("$rootEnd = [DateTime]::UtcNow", () => "$rootEnd = $from"));
 	assert.equal(code, 42, stderr);
 	assert.equal(alive(young.pid), true);
+});
+
+// The watchdog starts this program some time after the end of the root, and it knows that time.
+// Without it, a program that got the id in between, and has ended, would give its child away.
+for (const [spared, minutes] of [[true, -1], [false, 1]]) {
+	test(`the snapshot way ${spared ? "spares a child that is younger" : "stops a child that is older"} than the given end of the root`, windowsOnly, async (t) => {
+		const from = Date.now();
+		const root = spawn(node, ["-e", ""], { stdio: "ignore" });
+		const started = { from: from - 3_600_000, to: Date.now() };
+		await new Promise((resolve) => root.on("close", resolve));
+		const { code, stderr, young } = await snapshotWithYoung(t, root.pid, started, (program, pid) => program.replaceAll(LIST, () => listWith(pid, root.pid)), { HD_ROOT_END: String(from + minutes * 60_000) });
+		assert.equal(code, 42, stderr);
+		if (spared) assert.equal(alive(young.pid), true);
+		else await assertGone([young.pid]);
+	});
+}
+
+/** The time `ms` as the start of a root in HD_ROOTS. */
+const ticks = (ms) => String(BigInt(ms) * 10_000n + 621_355_968_000_000_000n);
+
+/** A process that has ended, so its id is free. */
+async function endedProcess() {
+	const from = Date.now();
+	const child = spawn(node, ["-e", ""], { stdio: "ignore" });
+	const started = { from, to: Date.now() };
+	await new Promise((resolve) => child.on("close", resolve));
+	return { pid: child.pid, started };
+}
+
+// The same rule for a listed native child of a Node target, when that child is gone.
+for (const [spared, minutes] of [[true, -1], [false, 1]]) {
+	test(`the snapshot way ${spared ? "spares" : "stops"} a program that started ${spared ? "after" : "before"} the end of its listed parent`, windowsOnly, async (t) => {
+		const [root, listed] = [await endedProcess(), await endedProcess()];
+		const now = Date.now();
+		const { code, stderr, young } = await snapshotWithYoung(t, root.pid, root.started, (program, pid) => program.replaceAll(LIST, () => listWith(pid, listed.pid)), { HD_ROOTS: `${listed.pid}:${ticks(now - 3_600_000)}:${now + minutes * 60_000}` });
+		assert.equal(code, 42, stderr);
+		if (spared) assert.equal(alive(young.pid), true);
+		else await assertGone([young.pid]);
+	});
+}
+
+test("the snapshot way spares a new program with the id of a listed child, and its children", windowsOnly, async (t) => {
+	const { pids } = await startTree(treeFolder(t));
+	const root = await endedProcess();
+	const { command, args, env } = snapshotStop(root.pid, root.started);
+	// The listed child started an hour before the program that has its id now.
+	const HD_ROOTS = `${pids[0]}:${ticks(Date.now() - 3_600_000)}:${Date.now() + 60_000}`;
+	const result = await execute(command, args, { timeoutMs: 200_000, env: { ...env, HD_ROOTS } });
+	assert.equal(result.code, 42, result.stderr);
+	assert.deepEqual(pids.map(alive), [true, true]);
+});
+
+test("the list program finds a native child that starts late, and no Node child and no console", windowsOnly, async (t) => {
+	const dir = treeFolder(t);
+	const waited = JSON.stringify(join(dir, "waited"));
+	// The native child starts only after the first look of the program.
+	const launcher = `${treeProgram(dir)} const timer = setInterval(() => {
+		if (!require('fs').existsSync(${waited})) return;
+		clearInterval(timer);
+		const native = require('child_process').spawn(process.env.ComSpec, ['/d', '/c', 'pause'], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+		require('fs').writeFileSync(${JSON.stringify(join(dir, "native.pid"))}, String(native.pid));
+	}, 20);`;
+	const from = Date.now();
+	const child = spawn(node, ["-e", launcher], { stdio: "ignore", windowsHide: true });
+	const started = { from, to: Date.now() };
+	assert.ok(await waitFor(() => readPid(dir, "child") && readPid(dir, "grandchild"), START_LIMIT_MS), "the Node child must have started");
+	const { command, args, env, done } = nativeChildren(child.pid, started);
+	const program = args.pop();
+	const changed = program.replace("$waits = @(5,20)", "$waits = @(1) * 100").replace("Start-Sleep -Seconds", () => `[IO.File]::WriteAllText('${join(dir, "waited")}', ''); Start-Sleep -Seconds`);
+	const result = await execute(command, [...args, changed], { timeoutMs: 200_000, env });
+	assert.equal(result.code, done, result.stderr);
+	assert.match(result.stdout, new RegExp(`^${readPid(dir, "native")} \\d{18}\\n$`));
+	assert.ok(existsSync(join(dir, "waited")), "the program looked again");
 });
 
 // Process 4 is the Windows kernel. It always runs, and nobody can open it for a stop.
