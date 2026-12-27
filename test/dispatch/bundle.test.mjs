@@ -28,7 +28,7 @@ test("bundle smoke test: `hd list` exits 0 and prints one valid JSON object", (t
 	const report = JSON.parse(result.stdout);
 	assert.equal(report.schema, "harness-dispatch/1");
 	assert.equal(report.ok, true);
-	assert.deepEqual(report.targets.map((target) => target.id), ["claude", "codex", "antigravity"]);
+	assert.deepEqual(report.targets.map((target) => target.id), ["claude", "codex", "antigravity", "zcode"]);
 	for (const target of report.targets) {
 		assert.equal(typeof target.installed, "boolean");
 		assert.ok("executable" in target && "version" in target);

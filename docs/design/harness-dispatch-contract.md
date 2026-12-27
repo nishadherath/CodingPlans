@@ -13,7 +13,7 @@ The operator uses many coding agent harnesses on one machine. An agent in one ha
 
 This repository becomes a **skill** named `harness-dispatch`. The skill is one instruction file and one script with no dependencies. The operator installs the same skill in each harness.
 
-- Dispatch targets in version 1: Claude Code (`claude`), OpenAI Codex (`codex`), Google Antigravity (`agy`).
+- Dispatch targets in version 1: Claude Code (`claude`), OpenAI Codex (`codex`), Google Antigravity (`agy`). Since 0.6.0 also ZCode (`zcode.cjs` in the desktop app, Windows).
 - Dispatch targets later: GLM ZCode, OpenCode, Cline.
 - Harnesses that can hold the skill: Claude Code, Codex, Antigravity, ZCode, OpenCode, Cline, DeepSeek Harness, and others that read a `SKILL.md` folder.
 - The installer changes a harness folder only with `--apply`. The operator approves each such run.
@@ -45,6 +45,7 @@ src/dispatch/harnesses/index.mjs         registry
 src/dispatch/harnesses/claude.mjs
 src/dispatch/harnesses/codex.mjs
 src/dispatch/harnesses/antigravity.mjs
+src/dispatch/harnesses/zcode.mjs
 bin/harness-dispatch.mjs                 three lines: import main, run it
 scripts/install-skill.mjs                installer, dry run by default
 test/dispatch/*.test.mjs
@@ -53,12 +54,12 @@ test/fixtures/<harness>/*                captured or synthetic target output
 
 Reuse `src/util/exec.mjs` and `src/detect/cli.mjs`. Change them where this contract requires it.
 
-The existing `coding-plans` commands stay. Correct only defects D1 and D2 of the assessment so that the command starts. All other Cline repair work waits until Cline becomes a target.
+The older tool `coding-plans` is on the branch `legacy-cline-providers`.
 
 ## 4. Command line
 
 ```
-hd run --to <claude|codex|antigravity>
+hd run --to <claude|codex|antigravity|zcode>
        [--prompt <text> | --prompt-file <path>]      default: read the prompt from stdin
        [--model <id>] [--effort <low|medium|high|xhigh|max>]
        [--access <read|write>]                       default: read
@@ -70,7 +71,8 @@ hd run --to <claude|codex|antigravity>
        [--max-cost <usd>]                            claude only; default: no cap
        [--out <file>]                                also write the envelope to this file
 hd list                      targets: id, installed, startable, probe, executable path, version. No model call.
-hd doctor [--to <id>]        installed, startable, probe, authenticated. No model call.
+hd doctor [--to <id>] [--env <value>]
+                             installed, startable, probe, authenticated, proof. No model call.
 hd models --to <id>          model ids, where the target CLI can list them
 hd usage                     totals of the use record. No model call.
 hd help | hd --version
@@ -82,6 +84,7 @@ Rules:
 2. An unknown flag, a missing value, or an unknown target gives exit code 2.
 3. `bin/harness-dispatch.mjs` and the bundle `hd.mjs` have the same behaviour.
 4. `--max-cost` takes a positive decimal number (at most 6 digits before and after the point). A target without `capabilities.maxCost` gives `usage`, and no program starts. A cap that is silently ignored is worse than none.
+5. `--env` takes `all`, or `base` with optional names after commas. Another value gives `usage`. The message never repeats an item, because a caller can type a value by mistake. `base` applies to each start of the target program in the command.
 
 Exit codes:
 
@@ -99,6 +102,8 @@ Two codes need a decision from the caller:
 - `usage-limit`: the target reported a usage or rate limit. Do not dispatch again to that target until the limit resets. The message can hold the reset time.
 
 Environment variable `HARNESS_DISPATCH_<ID>_PATH` (for example `HARNESS_DISPATCH_CODEX_PATH`; `<ID>` is the upper-case target id): an absolute path to the executable of that target. It wins over the search of section 7. A relative value gives `usage` (exit 2). A path that does not exist gives `not-installed` (exit 3). The override is not compared by version.
+
+`hd doctor` has the field `proof` for each target: `{ version, date, matches }`, from `src/dispatch/proved.mjs`. `matches` is `true`, `false` or `null` (installed version not known). A target with no entry has `version` and `date` `null` and `matches` `false`. The field changes neither `ok` nor `exit_code`. It is an addition, so `schema` stays `harness-dispatch/1`.
 
 ## 5. Result envelope
 
@@ -257,7 +262,7 @@ Other targets use the same override and a one-candidate list.
 | Request | Arguments |
 |---|---|
 | Base | `-p <prompt> --output-format json --print-timeout <seconds>s` |
-| Prompt | Argument of `-p`. If the prompt is longer than 24,000 characters, stop with `prompt-too-long`. |
+| Prompt | One line on stdin: `{"event":"user","message":{"content":"<prompt>"}}`. No limit of `hd`. Needs version 1.1.15 or later. |
 | `--model`, `--effort` | `--model <slug>`, `--effort <level>` |
 | `--access read` | `--mode plan --settings {"permissions":{"deny":["command(*)","write_file(*)","mcp(*)","execute_url(*)","read_url(*)"]}}` (the JSON is one argument) |
 | `--access write` | `--mode accept-edits` |
@@ -279,34 +284,51 @@ Output: one JSON object with `conversation_id`, `status`, `response`, `error`, `
 
 Denied actions. In headless mode `agy` cannot ask for a permission. It denies the tool call, prints `denied_actions`, and a line on `stderr` that names the missing permission. The run can still have `status` `SUCCESS` and an empty `response`. When `response` is empty and `denied_actions` is not empty, `hd` reports `ok` false, `error.code` `permission-denied` (exit 1), and a message that names the denied actions and says that the operator can add an allow rule under `permissions.allow` in the `agy` settings. The message does not repeat the bypass flag that the `stderr` text suggests. `denied_actions` of the envelope holds one string for each record, such as `"command: Bash"`.
 
-A caller that runs `hd` itself under `agy` needs an allow rule for `node` (`command(node)`), or the shell call is denied.
+A caller that runs `hd` itself under `agy` needs an allow rule for `node` (`command(node)`), or the shell call is denied. That rule lets each Antigravity session run each Node program.
 
 Live checks (2026-11-20): `-p <prompt>`, `--conversation`, `--json-schema` (fills `structured_output`) and `--mode accept-edits` (writes a file) all work.
 
 `agy` is a real executable at `%LOCALAPPDATA%\agy\bin\agy.exe`. A shell that started before the install does not have it on `PATH`. Check that location when `PATH` does not have it.
 
-Later work, not in version 1: the `stream-json` mode for long prompts and warm sessions, and `agy acp`.
+`read_resource` reads a resource of an MCP server of the user although `mcp(*)` is denied (live, 1.6.4). There is no rule for it. `toolPermission` `strict` refuses `read_file` too, so it is not used.
+Output: one JSON event for each line (`init`, `step_update`, `result`). The `result` of the last `result` event has the fields above. A stream without a `result` event is `bad-output`.
+Later work, not in version 1: warm sessions, and `agy acp`.
+
+### 7.4 ZCode (`zcode.cjs` 0.18.4)
+
+| Request | Arguments |
+|---|---|
+| Start | `node --import=data:<module> <zcode.cjs>`. The module sets `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE` and `ZCODE_MODEL_RETRY_MAX_RETRIES=3`, when the user did not set them. |
+| Base | `--json --workflow-mode disabled` |
+| Prompt | `--prompt=<text>`, at most 24,000 characters. A prompt that starts with `/` gets `Task: ` in front, or ZCode runs it as a command. |
+| `--access read` | `--mode plan --disallowed-tools=<list>` (list: `READ_REMOVED_TOOLS` in `zcode.mjs`) |
+| `--access write` | `--mode edit --disallowed-tools=AskUserQuestion,EnterPlanMode,ExitPlanMode` |
+| `--resume` | `--resume <sess_id>` |
+| `--model`, `--effort`, `--schema`, `--max-cost` | `usage` |
+
+The command line has no allow list of tools. So the first barrier is plan mode, which refuses each tool that is not read-only, also a new one. The list of removed tools is the second barrier. `--mode` is always passed, because the default for `--prompt` is `yolo`. Output: one JSON object with `sessionId`, `response` and `usage`. A failure has text on stderr only. `hd` keeps only its error lines, because the text holds a device id.
 
 ## 8. Safety rules
 
-1. **Depth guard.** Read `HARNESS_DISPATCH_DEPTH` (default 0). Refuse `run` when the depth is equal to or more than `HARNESS_DISPATCH_MAX_DEPTH` (default 1). Start the target with the depth plus 1. The guard is one environment variable. It stops an accident (a loop between harnesses), not an intention: a dispatched agent that unsets the variable or raises the maximum in its own shell can dispatch again. It is a safety net, not a security limit.
+1. **Depth guard.** Read `HARNESS_DISPATCH_DEPTH` (default 0). Refuse `run` when the depth is equal to or more than `HARNESS_DISPATCH_MAX_DEPTH` (default 1). Start the target with the depth plus 1. The guard is one environment variable. It stops an accident (a loop between harnesses), not an intention: a dispatched agent that unsets the variable or raises the maximum in its own shell can dispatch again. It is a safety net, not a security limit. Live evidence (2026-12-27): `depth-exceeded` from inside Codex (read), Antigravity (write) and Claude Code (write arguments, with an allow rule for the session). Record: `docs/handoffs/2026-12-27-prove.md`.
 2. **No bypass flags.** Do not pass `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, or `bypassPermissions`.
 3. **No shell.** Use `spawn` with an argument array and an absolute command.
 4. **Timeout.** Stop the process tree. On POSIX start the child in its own process group and signal the group. Do not give the result before the stop is done: a caller ends when it has the result, the direct child ends with it, and then nothing leads to the rest of the tree. Measured on 2026-12-26 at full CPU load: without the wait, a grandchild survived in 14 of 18 runs. With the wait, in 0 of 12.
    **The stop on Windows.** The snapshot way goes first (`src/util/windows-tree.mjs`: Toolhelp process snapshots from Windows PowerShell, in rounds until no process of the tree is left). `%SystemRoot%\System32\taskkill.exe /PID <pid> /T /F` is the fallback. Reason: `taskkill` makes one process list and kills later, so a helper that starts in between stays. It also reads WMI, and WMI cancels the query after about 30 seconds on a very loaded machine. `taskkill` starts at once when the snapshot way fails, and beside it after 5 seconds. Measured on 2026-12-27 with all processors busy, 8 runs each: the snapshot way 1.8 to 2.7 seconds, `taskkill` 0.6 to 1.2 seconds. After a success of `taskkill`, the snapshot way gets 5 more seconds. The whole stop has a limit of 45 seconds.
    **Process ids.** Windows uses process ids again. The snapshot way checks the start time (UTC) of each process, holds its handle, and then reads the parent again in a second snapshot. A child that the user cannot open gives exit code 4. `taskkill` knows only the id. So it starts only while Node has not seen the end of the child (Node then holds a handle, and the id stays), and never after exit code 3 (the id belongs to another program) or 4 (processes refuse to stop) of the snapshot way.
    **A finished target with an open output.** After the end of the child, wait for the output until it is silent for 5 seconds, and for at most 30 seconds. `--timeout` does not count then. Give the real exit code and output. Do not stop the helper that holds the output.
-   **Stop signals (POSIX).** When the entry point gets SIGTERM, SIGINT or SIGHUP, it sends SIGKILL to the group of each running child (to the child itself, when it has no group of its own). It starts no new child. It lets the run end for at most 2 seconds, so that the log and the use record are written and the temporary files are deleted. Then it raises the same signal again. A second signal changes nothing. With no running child it ends at once. An import of a module installs no handler. The caller must not rely on a JSON result after a stop signal. SIGKILL cannot be handled: the target then keeps running.
-   Proof: `test/dispatch/exec.test.mjs` and `test/dispatch/signals.test.mjs` on Kali Linux (WSL2, Node 22.23.0), 2026-12-26 and 2026-12-27, with fake targets. The Windows stop: `test/dispatch/exec.test.mjs` on Windows 11, 2026-12-27, where the order with `taskkill` first left 26 to 29 helpers in 5 of 5 runs, and the new order none in 5 runs. The POSIX tests also pass on macOS (GitHub machines, Apple silicon and Intel, 2026-12-27). Windows has no stop signals between processes, so no handler is installed there. A job object stops the direct child when `hd` ends, but not the helpers of a native target program. The list of the helpers that can stay, with the reason for each, is in `docs/safety.md`.
+   **Stop signals (POSIX).** When the entry point gets SIGTERM, SIGINT or SIGHUP, it sends SIGKILL to the group of each running child (to the child itself, when it has no group of its own). It starts no new child. It lets the run end for at most 2 seconds, so that the log and the use record are written and the temporary files are deleted. Then it raises the same signal again. A second signal changes nothing. With no running child it ends at once. An import of a module installs no handler. The caller must not rely on a JSON result after a stop signal. SIGKILL cannot be handled: the watchdog stops the target then.
+   **The watchdog (hard kill).** `execute` with `killTree` starts a second process (`src/util/watchdog.mjs`): `node -e` with the program as text, because the skill is one file. It is detached, holds no output, opens no window, and gets no `NODE_OPTIONS`. It holds a pipe of `hd`. `hd` sends a goodbye when the target ends, or when the stop after a timeout is done. When the pipe closes without a goodbye, the watchdog sends SIGKILL to the process group (POSIX) or runs the snapshot program (Windows, at most 120 seconds). It never runs `taskkill`: nothing holds the process id of the target then. It gives the snapshot program the latest possible end of the target, and a process that started later is not a child of the target. For a Node target on Windows (the command is `process.execPath` or its name is `node`), the watchdog lists the direct native children of the target 2 seconds after its own start, and again after 5 and 20 more seconds only while there is none. It keeps the id, the exact start and the last time at which each one was seen. After a hard kill they are roots beside the target, with the same id rules. A listed id with a new owner is left out. A call with a limit of more than 60 seconds gets its watchdog at once, and each other call after 1 second, so a short probe needs none. The watchdog leaves at the latest 105 seconds after the time limit of the call, and then it stops nothing. A watchdog that cannot start does not change the result. Proof: `test/dispatch/watchdog.test.mjs` on Windows 11 and on Kali Linux (WSL2), 2026-12-27, with fake targets.
+   Proof: `test/dispatch/exec.test.mjs` and `test/dispatch/signals.test.mjs` on Kali Linux (WSL2, Node 22.23.0), 2026-12-26 and 2026-12-27, with fake targets. The Windows stop: `test/dispatch/exec.test.mjs` on Windows 11, 2026-12-27, where the order with `taskkill` first left 26 to 29 helpers in 5 of 5 runs, and the new order none in 5 runs. The POSIX tests also pass on macOS (GitHub machines, Apple silicon and Intel, 2026-12-27). Windows has no stop signals between processes, so no handler is installed there. A job object stops the direct child when `hd` ends, and the watchdog stops its helpers. The list of the helpers that can stay, with the reason for each, is in `docs/safety.md`.
 5. **Temporary files and logs.** Delete the temporary files after the run. Keep the log file. The log and the temporary files are in one per-user folder, `<tmpdir>/harness-dispatch-<user id or name>`, made with mode 0700 on POSIX (on Windows the mode has no effect). A folder that exists and is a link, a file, or (POSIX) of another user is not used: a new folder `<name>-XXXXXX` is made. When no safe folder can be made, the result is `target-error`, and the target does not start. A user key with a character outside `A-Za-z0-9.`, or longer than 64 characters, is cleaned and cut, and gets `_` and 12 hex digits of its sha256. So two keys never share a name, and no name looks like a `-XXXXXX` folder of another user. Proved on Kali Linux (WSL2) on 2026-12-26 with a folder of a real second user id. That proof was not made on macOS. The log file has mode 0600. At each `run`, `hd` cleans the per-user folder and each folder `<name>-XXXXXX` that is a real folder and (POSIX) of this user. It deletes only a regular file (not a link) with the exact name of an `hd` log (`<target id>-<time>-<random>.log`) that is older than 7 days. It removes a `-XXXXXX` folder only when it is empty, older than the limit, and not the folder of this run. `HARNESS_DISPATCH_LOG_DAYS` sets the days (`0` turns all of this off). A failure of the cleanup never fails a run.
-6. **Environment.** Give the target the caller's environment plus the depth variable. Do not print the environment.
+6. **Environment.** Give the target the caller's environment plus the depth variable. With `--env base`, give it only the names of the base list (`src/dispatch/guard.mjs`) and the names of the caller. Do not print the environment.
 
 ## 9. The skill file
 
 `skill/harness-dispatch/SKILL.md` requirements:
 
 1. Front matter with `name: harness-dispatch` and this description:
-   `Send a self-contained task to a different coding agent CLI on this machine (Claude Code, OpenAI Codex, Google Antigravity) and get one JSON result back. Use when the operator asks to dispatch, delegate or hand work to another harness or model family, to get a second opinion from a different vendor's model, or to run a task on a cheaper model that this harness does not offer. Do not use for work that a sub-agent of the current harness can do.`
+   `Send a self-contained task to a different coding agent CLI on this machine (Claude Code, OpenAI Codex, Google Antigravity, ZCode) and get one JSON result back. Use when the operator asks to dispatch, delegate or hand work to another harness or model family, to get a second opinion from a different vendor's model, or to run a task on a cheaper model that this harness does not offer. Do not use for work that a sub-agent of the current harness can do.`
 2. Not more than 120 lines. Plain Markdown. No tool name that only one harness has.
 3. It tells the agent to run `node "<folder of this file>/scripts/hd.mjs" ...`.
 4. It contains: when to use it and when not, the `run` command with one example for each target, the envelope fields that matter, the exit codes, and the rules below.
@@ -337,10 +359,11 @@ The ids `zcode`, `opencode`, `cline` and `deepseek` are aliases of the target `a
 2. `--target <id>` selects targets or aliases. It can occur more than one time. One folder gets one step: `--target zcode --target cline` gives one step, for `~/.agents/skills/harness-dispatch`. Without `--target`, the plan has at most four steps (`claude`, `codex`, `antigravity`, `agents`), and each step is skipped when the harness home folder does not exist. The plan names the harnesses that read each folder. An unknown id gives exit code 2. `--home <dir>` replaces the home directory, for tests.
 3. `--uninstall` removes only folders that the installer made. A marker file `.harness-dispatch-install.json` proves this.
 4. **No session runs the installer with `--apply` on the real home directory.** The operator does that.
+5. `bin/harness-dispatch-install.mjs` runs the same installer with `npx`. The default is a dry run.
 
 ## 11. Build
 
-Change `scripts/build-dist.mjs` so that it can build more than one bundle. Add the bundle `skill/harness-dispatch/scripts/hd.mjs` with the entry `src/dispatch/cli.mjs`. The bundle runs `main` when Node starts it as a script. Keep the existing `dist/` outputs.
+`scripts/build-dist.mjs` builds one bundle, `skill/harness-dispatch/scripts/hd.mjs`, from `src/dispatch/cli.mjs`. The bundle runs `runScript` when Node starts it as a script.
 
 ## 12. Tests and definition of done
 
@@ -351,14 +374,13 @@ No test calls a model. No test writes to the real home directory or to a real `P
 3. `dispatch()` with an injected spawn function: success, non-zero exit, timeout, output that is not JSON, depth guard, target not installed.
 4. CLI: usage errors give exit code 2, and `stdout` is one JSON line in each case.
 5. Bundle smoke test: `node skill/harness-dispatch/scripts/hd.mjs list` gives exit code 0 and valid JSON.
-6. Legacy smoke test: `node bin/coding-plans.mjs help` gives exit code 0.
-7. Installer: dry run and `--apply` against a temporary `--home`; the default plan; each alias; one step for one folder; `--uninstall`; an unknown id.
+6. Installer: dry run and `--apply` against a temporary `--home`; the default plan; each alias; one step for one folder; `--uninstall`; an unknown id.
 
 Done means: `npm test` passes, `npm run build:dist` leaves no difference in the committed bundles, and the handoff note lists each deviation from this contract with its reason.
 
 ## 13. Not verified, and gates
 
 1. The JSON field names of `claude` and `codex` output in sections 7.1 and 7.2 were confirmed by live runs (2026-11-20 and 2026-12-26). The real fixtures in `test/fixtures/claude/` and `test/fixtures/codex/` (`real-*`) are the proof. A new version of a target can change them: a live probe uses model quota, so the operator must approve it.
-2. Read access was tested live for all three targets (section 7). Claude Code: the old mapping was disproved and replaced (7.1). Codex: the sandbox plus `approval_policy="never"` holds for files and shell; the features and servers switched off in a read run remove computer-use, connected apps and MCP tools; the built-in web tool is off (7.2). For `agy`, `--mode plan` alone was shown NOT to enforce read access (section 7.3); `--mode plan` plus session deny rules for commands, file writes, MCP tools and URLs is the mapping (`--sandbox` was shown not to enforce it).
+2. Read access was tested live for all four targets (section 7). Claude Code: the old mapping was disproved and replaced (7.1). Codex: the sandbox plus `approval_policy="never"` holds for files and shell; the features and servers switched off in a read run remove computer-use, connected apps and MCP tools; the built-in web tool is off (7.2). For `agy`, `--mode plan` alone was shown NOT to enforce read access (section 7.3); `--mode plan` plus session deny rules for commands, file writes, MCP tools and URLs is the mapping (`--sandbox` was shown not to enforce it).
 3. `hd doctor` authentication checks for `agy`: no status command is known. Report `unknown` if there is none.
 4. Gates for every session: a live dispatch, an installer run with `--apply`, `git push`, a release, and a message to an external party.

@@ -1,6 +1,6 @@
 // Child-process helpers.
 //
-// Three rules learned the hard way while bringing these providers up on Windows:
+// Three rules, learned the hard way on Windows:
 //
 //  1. Never spawn a bare command name. Bun-compiled hosts (Cline ships one)
 //     spawn via libuv's uv_spawn, which does NOT apply Windows PATHEXT
@@ -15,11 +15,13 @@
 //     helpers (npm launchers, shells, language servers). Killing only the
 //     direct child leaves them running and they keep the output pipes open.
 //     `killTree` and `execute` implement this rule for the dispatch engine.
-//     The same rule applies when a signal stops the caller: `withStopSignals`.
+//     The same rule applies when a signal stops the caller: `withStopSignals`,
+//     and when a hard kill stops it: watchdog.mjs.
 
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 
+import { startWatchdog } from "./watchdog.mjs";
 import { FOREIGN_ID, STILL_THERE, snapshotStop } from "./windows-tree.mjs";
 
 /**
@@ -54,6 +56,18 @@ const OUTPUT_WAIT_MS = 5000;
 const OUTPUT_LIMIT_MS = 30_000;
 
 /**
+ * A probe (`--version`, a list call) has a limit of 60 seconds or less, and it usually
+ * ends in less than a second. Such a call gets its watchdog after this time, so most
+ * probes need none. A call with a longer limit is a run and gets it at once: a target
+ * can start helpers in its first second.
+ */
+const PROBE_LIMIT_MS = 60_000;
+const PROBE_ALONE_MS = 1000;
+
+/** The watchdog leaves this long after the last moment at which `execute` can need it. */
+const WATCHDOG_MARGIN_MS = 60_000;
+
+/**
  * The signals that a caller, a terminal or a service manager sends to end a
  * program, with their POSIX numbers. The numbers are not read from `node:os`:
  * the bundle has one scope for built-in modules, and `constants` of `node:fs`
@@ -70,18 +84,6 @@ const running = new Set();
 
 /** True after a stop signal. Then `execute` starts no new child. */
 let stopping = false;
-
-export class ExecError extends Error {
-	constructor(message, { code, stdout = "", stderr = "", timedOut = false, command = "" } = {}) {
-		super(message);
-		this.name = "ExecError";
-		this.code = code;
-		this.stdout = stdout;
-		this.stderr = stderr;
-		this.timedOut = timedOut;
-		this.command = command;
-	}
-}
 
 /** Absolute path of taskkill.exe. The fallback needs "\\": "C:\W" is "C:W" in JS. */
 export function taskkillPath(env = process.env) {
@@ -274,6 +276,10 @@ function stopWindowsTree(child, { env, started, snapshot, taskkill, aloneMs, lim
  * after a timeout was not confirmed. False is not a proof that none runs: a
  * process that left the tree and holds no output is not visible.
  *
+ * With `killTree`, a small process watches this one (watchdog.mjs). When this process
+ * is killed hard, it stops the tree of the child. It leaves when the child has ended:
+ * a helper that runs on after a finished task is left alone, as above.
+ *
  * After a stop signal (see `withStopSignals`) no child starts: the result then
  * has a `spawnError` with the code ECANCELED.
  *
@@ -311,12 +317,22 @@ export function execute(command, args = [], options = {}) {
 		let silence;
 		let outputLimit;
 		let killed = null;
+		let watchdog = null;
+		let watchdogTimer;
 		/** The end of the child itself: { code, signal }. Its output can still be open. */
 		let ended = null;
+
+		/** From here on, a hard end of this process needs no stop of the tree. */
+		const dismissWatchdog = () => {
+			clearTimeout(watchdogTimer);
+			watchdog?.leave();
+			watchdog = null;
+		};
 
 		const finish = (code, signal, spawnError = null) => {
 			if (settled) return;
 			settled = true;
+			dismissWatchdog();
 			clearTimeout(timer);
 			clearTimeout(grace);
 			clearTimeout(silence);
@@ -340,12 +356,14 @@ export function execute(command, args = [], options = {}) {
 			if (killed) return;
 			clearTimeout(silence);
 			clearTimeout(outputLimit);
+			clearTimeout(watchdogTimer);
 			if (tree) killed = killTree(child, { group, started });
 			else {
 				child.kill("SIGKILL");
 				killed = Promise.resolve(false);
 			}
 			killed.then((confirmed) => {
+				dismissWatchdog();
 				if (settled) return;
 				helperMayRun = !confirmed;
 				// A grandchild that survives can keep the pipes open. Do not wait for it.
@@ -374,6 +392,13 @@ export function execute(command, args = [], options = {}) {
 		}
 		started.to = Date.now();
 		running.add(stop);
+		if (tree && child.pid) {
+			const watchTree = () => {
+				watchdog = startWatchdog(child, { command, started, lifeMs: timeoutMs + KILL_LIMIT_MS + WATCHDOG_MARGIN_MS });
+			};
+			if (timeoutMs > PROBE_LIMIT_MS) watchTree();
+			else watchdogTimer = setTimeout(watchTree, PROBE_ALONE_MS);
+		}
 
 		timer = setTimeout(() => {
 			timedOut = true;
@@ -393,7 +418,12 @@ export function execute(command, args = [], options = {}) {
 
 		child.on("exit", (code, signal) => {
 			ended = { code, signal };
-			if (killed) return;
+			if (killed) {
+				// The stop still works on the helpers. The id of the child is free from now on.
+				watchdog?.ended(Date.now());
+				return;
+			}
+			dismissWatchdog();
 			// The task is finished. A late timeout would hide its result.
 			clearTimeout(timer);
 			outputLimit = setTimeout(leaveOutput, outputLimitMs);
@@ -428,8 +458,6 @@ export function execute(command, args = [], options = {}) {
  *
  * Only the entry point of `hd` calls this function. An import must not change
  * the signals of a host program, and the handlers go away when `task` ends.
- * The legacy CLI does not call it: its children stay in its own group, so
- * Ctrl-C reaches them.
  *
  * The order on a signal:
  *   1. Send SIGKILL to each tree, at once. The sender can send SIGKILL to this
@@ -442,8 +470,8 @@ export function execute(command, args = [], options = {}) {
  * wait for stdin for ever. A second signal changes nothing: the trees are
  * stopped, and the end has a time limit. (`timeout` sends its signal twice.)
  *
- * SIGKILL cannot be handled. Windows needs no handler here: it has no such
- * signals between processes, and a job object stops the direct child. `nohup`
+ * SIGKILL cannot be handled: the watchdog of `execute` stops the trees then. Windows
+ * needs no handler here: it has no such signals between processes. `nohup`
  * does not protect `hd`: Node sets each ignored signal back at its start.
  *
  * @template T
@@ -479,107 +507,4 @@ export async function withStopSignals(task) {
 		if (received) end();
 		removeHandlers();
 	}
-}
-
-/**
- * Run a command and buffer its output. Rejects on spawn failure, timeout and
- * (by default) a non-zero exit. The legacy `coding-plans` code uses this.
- *
- * A finished command whose helper holds the output gives its real result (see
- * `execute`). Up to version 0.4.1 it was a timeout.
- *
- * @param {string}   command      Absolute path, or a bare name when you have
- *                                 already proven it spawns.
- * @param {string[]} args
- * @param {object}   [options]
- * @param {string}   [options.cwd]
- * @param {object}   [options.env]   Replaces process.env when provided.
- * @param {number}   [options.timeoutMs=120000]
- * @param {boolean}  [options.input]  Written to stdin then closed. Required by
- *                                    both CLIs, which read a prompt from stdin.
- * @param {boolean}  [options.rejectOnNonZero=true]
- * @param {boolean}  [options.killTree=false]  See `execute`.
- */
-export async function run(command, args = [], options = {}) {
-	const { rejectOnNonZero = true, ...rest } = options;
-	const result = await execute(command, args, rest);
-	const { stdout, stderr } = result;
-
-	if (result.spawnError) {
-		throw new ExecError(`Failed to spawn ${command}: ${result.spawnError.message}`, {
-			code: result.spawnError.code,
-			stderr,
-			command,
-		});
-	}
-	if (result.timedOut) {
-		throw new ExecError(`Timed out after ${rest.timeoutMs ?? 120_000}ms: ${command}`, {
-			stdout,
-			stderr,
-			timedOut: true,
-			command,
-		});
-	}
-	if (result.code !== 0 && rejectOnNonZero) {
-		throw new ExecError(`Exited ${result.code}: ${command}${stderr ? `
-${stderr.trim()}` : ""}`, {
-			code: result.code,
-			stdout,
-			stderr,
-			command,
-		});
-	}
-	return { stdout, stderr, code: result.code };
-}
-
-/** Run and swallow failures, returning null instead. For probe-style calls. */
-export async function tryRun(command, args = [], options = {}) {
-	try {
-		return await run(command, args, { ...options, rejectOnNonZero: false });
-	} catch {
-		return null;
-	}
-}
-
-/**
- * Spawn a long-lived child, streaming stdout lines to a callback.
- * Used for CLIs whose output only materialises after tens of seconds.
- */
-export function stream(command, args = [], { onLine, onExit, cwd, env = process.env, timeoutMs = 180_000 } = {}) {
-	return new Promise((resolve) => {
-		const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-		let buffer = "";
-		let stderr = "";
-		let timedOut = false;
-
-		const timer = setTimeout(() => {
-			timedOut = true;
-			child.kill("SIGKILL");
-		}, timeoutMs);
-
-		child.stdout?.setEncoding("utf8");
-		child.stderr?.setEncoding("utf8");
-		child.stdout?.on("data", (chunk) => {
-			buffer += chunk;
-			let index;
-			while ((index = buffer.indexOf("\n")) >= 0) {
-				const line = buffer.slice(0, index).trim();
-				buffer = buffer.slice(index + 1);
-				if (line) onLine?.(line);
-			}
-		});
-		child.stderr?.on("data", (d) => {
-			stderr += d;
-		});
-		child.on("error", (error) => {
-			clearTimeout(timer);
-			resolve({ code: -1, stdout: "", stderr: stderr || error.message, spawnError: error });
-		});
-		child.on("close", (code) => {
-			clearTimeout(timer);
-			if (buffer.trim()) onLine?.(buffer.trim());
-			resolve({ code: timedOut ? -2 : code, stdout: "", stderr, timedOut });
-		});
-		child.stdin?.end();
-	});
 }

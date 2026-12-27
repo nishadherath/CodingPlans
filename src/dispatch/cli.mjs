@@ -13,7 +13,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { VERSION, errorEnvelope } from "./envelope.mjs";
-import { checkDepth } from "./guard.mjs";
+import { checkDepth, parseEnvLimit } from "./guard.mjs";
 import { TARGET_IDS } from "./harnesses/index.mjs";
 import { dispatch, doctor, listModels, listTargets } from "./index.mjs";
 import { validateRequest } from "./request.mjs";
@@ -28,8 +28,10 @@ Usage:
          [--access <read|write>] [--cwd <dir>] [--resume <session_id>]
          [--schema <JSON Schema file>] [--timeout <seconds>]
          [--max-chars <n>] [--max-cost <usd>] [--out <file>]
+         [--env <all|base[,NAME...]>]
   hd list                       Targets, executable paths and versions.
-  hd doctor [--to <id>]         Installed, startable, signed in.
+  hd doctor [--to <id>] [--env <...>]
+                                Installed, startable, signed in, version proved.
   hd models --to <id>           Model ids, where the target can list them.
   hd usage                      Totals of past runs, by target and model.
   hd help | hd --version
@@ -40,6 +42,8 @@ Rules:
   - Access is read-only unless you pass --access write.
   - Defaults: --timeout 600, --max-chars 20000.
   - --max-cost works for the target claude only.
+  - --env base gives the target only the variables that a program needs to
+    start, and the names that you add. Default: all variables of the caller.
   - Exit codes: 0 done, 1 target failed, 2 bad usage, 3 target not available,
     4 depth guard refused.
 `;
@@ -58,6 +62,7 @@ const VALUE_FLAGS = {
 	"--timeout": "timeout",
 	"--max-chars": "maxChars",
 	"--max-cost": "maxCost",
+	"--env": "env",
 	"--out": "out",
 };
 
@@ -65,7 +70,7 @@ const VALUE_FLAGS = {
 const COMMAND_FLAGS = {
 	run: Object.keys(VALUE_FLAGS),
 	list: [],
-	doctor: ["--to"],
+	doctor: ["--to", "--env"],
 	models: ["--to"],
 	usage: [],
 };
@@ -89,7 +94,8 @@ export function parseArgs(argv) {
 			token = token.slice(0, equals);
 		}
 		if (!COMMAND_FLAGS[command].includes(token)) {
-			throw new UsageError(token.startsWith("-") ? `Unknown flag "${token}" for \`hd ${command}\`.` : `Unexpected argument "${token}".`);
+			// The text of a stray argument can be a secret (`--env base NAME=value`), so it is not repeated.
+			throw new UsageError(token.startsWith("-") ? `Unknown flag "${token}" for \`hd ${command}\`.` : `Unexpected argument at position ${i + 2} of the command. Each value needs its flag before it, and a list has commas and no spaces.`);
 		}
 		if (value === undefined) {
 			if (i + 1 >= rest.length) throw new UsageError(`The flag ${token} needs a value.`);
@@ -211,7 +217,9 @@ async function runCommand(argv, io) {
 				throw new UsageError(`Unknown target "${flags.to}". Known targets: ${TARGET_IDS.join(", ")}.`);
 			}
 			if (command === "models" && flags.to === undefined) throw new UsageError("`hd models` needs --to <id>.");
-			const report = command === "doctor" ? await doctor(flags.to, deps) : await listModels(flags.to, deps);
+			const envLimit = parseEnvLimit(flags.env);
+			if (envLimit.error) throw new UsageError(envLimit.error);
+			const report = command === "doctor" ? await doctor(flags.to, deps, { envKeep: envLimit.keep }) : await listModels(flags.to, deps);
 			return emit(report, report.exit_code);
 		}
 

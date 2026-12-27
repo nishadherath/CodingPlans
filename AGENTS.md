@@ -65,9 +65,9 @@ The operator approved autonomous handoffs on 2026-11-20. Rules 1, 2 and 5, and t
 2. Keep `docs/STATUS.md` current. It shows the completed work, the work in progress, the remaining work, and time estimates for both.
 3. Tell the operator what you do as you do it.
 4. Stop and ask before each of these actions:
-   - a live test or live dispatch that uses model tokens or plan quota (`hd run`, `CODING_PLANS_LIVE=1`, `verify`, `setup`);
-   - a skill install in a real harness folder (`install-skill.mjs --apply`);
-   - a global package install, or a write to a `PATH` directory, on the operator's machine (`fix` without `--dry-run`);
+   - a live test or live dispatch that uses model tokens or plan quota (`hd run`, `prove.mjs --live`);
+   - a skill install in a real harness folder (`install-skill.mjs --apply`, `harness-dispatch-install --apply`);
+   - a global package install, or a write to a `PATH` directory, on the operator's machine;
    - `git push`, a release, or `npm publish`;
    - a message, issue or pull request to a party outside this repository.
 5. Start work only on a stage that `docs/STATUS.md` shows as approved.
@@ -85,16 +85,17 @@ When the operator must decide, give: the decision, the options, the advantages a
 - Role, set by the operator on 2026-12-06: you are the main product manager, the chief architect, the lead developer and the primary maintainer of this project. You own the product direction, the design, the code, the tests, the documents and the records. The role does not remove a gate of section 6. The operator owns each decision that section 6 names.
 - Skills and optimization plan: `docs/analysis/2026-12-19-skills-and-optimization-plan.md` (skills, model and effort policy, stages O0 to O6). Read it before you choose a model, an effort level or a skill. No stage of it is approved until `docs/STATUS.md` says so. The current model and effort table is in `docs/analysis/2026-12-26-o-stage-results.md`, section 4.
 - Current analysis: `docs/analysis/2026-12-06-project-analysis.md` (deliverables, operation, assessment, status, proposed improvements and their order). Read it before you propose work. It supersedes `docs/analysis/2026-11-20-project-assessment.md` for these topics.
-- Purpose since 2026-11-20: the skill `harness-dispatch` (version 0.5.0, package `harness-dispatch`, `private`). An agent in one harness sends a task to a different harness (Claude Code, Codex, Antigravity; later ZCode, OpenCode, Cline) and gets one JSON result.
+- Purpose since 2026-11-20: the skill `harness-dispatch` (version 0.6.0, package `harness-dispatch`, `private`). An agent in one harness sends a task to a different harness (Claude Code, Codex, Antigravity, ZCode; not Cline, by decision of the operator on 2026-12-27) and gets one JSON result.
 - Start with `README.md`. The user documents are in `docs/` (index: `docs/README.md`). Release notes: `CHANGELOG.md`.
 - Specification: `docs/design/harness-dispatch-contract.md`. Read it before you change code.
 - Skill: `skill/harness-dispatch/SKILL.md` (hand-written) and `skill/harness-dispatch/scripts/hd.mjs` (generated bundle). Sources: `src/dispatch/`. Installer: `scripts/install-skill.mjs`.
 - The skill is installed in four skill folders on the operator's machine. They serve seven harnesses: ZCode, OpenCode, Cline and DeepSeek Harness read the shared folder `~/.agents/skills`. The copies can be older than the repository (`docs/STATUS.md` has the record). Run the installer with `--apply` only when the operator tells you to. The installed copies do not follow the repository.
-- Legacy tool: repair and verify the Cline providers `claude-code` and `openai-codex-cli` (`docs/legacy-cline-providers.md`). Its defect list (D1 to D27) is in `docs/analysis/2026-11-20-project-assessment.md`, sections 4 and 9. That document is superseded for all other topics. That work is deferred. Do not remove its modules.
+- Legacy tool: not on `main` (operator, 2026-12-27). The branch `legacy-cline-providers` holds it (`docs/legacy-cline-providers.md`). Do not add it back, and do not delete the branch.
+- Audience, set by the operator on 2026-12-27: other people too. Keep the public documents honest about what is proved. `npm publish` is not approved.
 - Live status: `docs/STATUS.md`. Handoffs: `docs/handoffs/`. The hub session owns `docs/STATUS.md`.
 - Runtime: Node 22 or later, ESM, no runtime dependencies. Keep it that way unless the operator approves a change.
-- Commands: `npm run test:quiet` (unit tests, free, no model call; use it in a work session, it prints little), `npm test` (the same tests with the full report), `node --test <file>` (one test file), `npm run check:bundles`, `npm run build:dist` (regenerates `dist/` and the skill bundle), `npm run hd -- list` (the dispatch CLI), `node dist/cli.mjs doctor` (legacy, read-only diagnosis).
-- `dist/` and `skill/harness-dispatch/scripts/hd.mjs` are committed and generated. Do not edit them by hand. Rebuild them when `src/` or `bin/` changes.
-- Text files use LF (`.gitattributes`). `.claude/settings.json` holds `ask` rules for the gates of section 6 and a hook that changes CRLF to LF after an edit. The rules are a safety net, not a boundary: a script or another path form passes them.
+- Commands: `npm run test:quiet` (unit tests, free, no model call; use it in a work session, it prints little), `npm test` (the same tests with the full report), `node --test <file>` (one test file), `npm run check:bundles`, `npm run build:dist` (regenerates the skill bundle), `npm run hd -- list` (the dispatch CLI), `node scripts/prove.mjs` (shows the plan of the live proofs; `--live` needs approval).
+- `skill/harness-dispatch/scripts/hd.mjs` is committed and generated. Do not edit it by hand. Rebuild it when `src/` changes.
+- Text files use LF (`.gitattributes`). `.claude/settings.json` holds `ask` rules for most gates of section 6 (not yet for `prove.mjs --live` and `harness-dispatch-install`) and a hook that changes CRLF to LF after an edit. The rules are a safety net, not a boundary: a script or another path form passes them.
 - The operator's machine is Windows 11 with PowerShell. Node child processes cannot start `.cmd` shims by bare name. Resolve an absolute path first.
-- `doctor --json` output can contain an account email. Do not paste it into chat, a commit or an issue.
+- The output of a sign-in check of a target can contain an account email. Do not paste it into chat, a commit or an issue.

@@ -1,6 +1,6 @@
 ---
 name: harness-dispatch
-description: Send a self-contained task to a different coding agent CLI on this machine (Claude Code, OpenAI Codex, Google Antigravity) and get one JSON result back. Use when the operator asks to dispatch, delegate or hand work to another harness or model family, to get a second opinion from a different vendor's model, or to run a task on a cheaper model that this harness does not offer. Do not use for work that a sub-agent of the current harness can do.
+description: Send a self-contained task to a different coding agent CLI on this machine (Claude Code, OpenAI Codex, Google Antigravity, ZCode) and get one JSON result back. Use when the operator asks to dispatch, delegate or hand work to another harness or model family, to get a second opinion from a different vendor's model, or to run a task on a cheaper model that this harness does not offer. Do not use for work that a sub-agent of the current harness can do.
 ---
 
 # harness-dispatch
@@ -26,14 +26,14 @@ Do not use it when a sub-agent of your own harness can do the work, or when the 
 
 | Command | Purpose |
 |---|---|
-| `run --to <claude\|codex\|antigravity>` | Send a task. Prompt: `--prompt <text>`, `--prompt-file <path>` or stdin. |
+| `run --to <claude\|codex\|antigravity\|zcode>` | Send a task. Prompt: `--prompt <text>`, `--prompt-file <path>` or stdin. |
 | `list` | Show each target, its executable and its version. No model call. |
-| `doctor [--to <id>]` | Check: installed, startable, signed in. No model call. |
+| `doctor [--to <id>]` | Check: installed, startable, signed in, and if the read access was proved with this version (`proof`). No model call. |
 | `models --to <id>` | List model ids (Antigravity only). No model call. |
 
 Options of `run`: `--model <id>`, `--effort <low|medium|high|xhigh|max>`, `--access <read|write>`,
 `--cwd <dir>`, `--resume <session_id>`, `--schema <JSON Schema file>`, `--timeout <seconds>` (default 600),
-`--max-chars <n>` (default 20000), `--max-cost <usd>` (claude only), `--out <file>`.
+`--max-chars <n>` (default 20000), `--max-cost <usd>` (claude only), `--out <file>`, `--env base[,NAME...]` (the target gets only basic variables and the names you add).
 
 Examples. Put the brief in a file and use `--prompt-file`. Use stdin only when you pipe the text yourself:
 
@@ -44,8 +44,7 @@ node "<folder of this file>/scripts/hd.mjs" run --to antigravity --prompt-file b
 node "<folder of this file>/scripts/hd.mjs" run --to codex --resume <session_id> --prompt "Now check the tests too."
 ```
 
-Antigravity limits the prompt to 24,000 characters.
-`--model` goes to the target unchanged. Use `models --to antigravity` to see valid ids.
+ZCode takes no `--model`, `--effort` or `--schema`, and at most 24,000 prompt characters. For the others, `--model` goes to the target unchanged (Antigravity ids: `models --to antigravity`).
 `hd` picks the newest installed `codex` program. `list` shows the one it picked.
 To force a program, set `HARNESS_DISPATCH_<ID>_PATH` to an absolute path, for example `HARNESS_DISPATCH_CODEX_PATH`.
 
@@ -55,7 +54,8 @@ What access `read` means for each target:
 |---|---|
 | Claude Code | No shell tools, no edit tools, no MCP servers, no user, project or local settings, no hooks from them. Managed settings still apply. Only the tools for file read, file search, web search, sub-agents and skills are on. |
 | Codex | Shell commands run in a read-only sandbox with no approval. File writes are refused. Plugins, connected apps, computer-use, browser features, hooks and configured MCP servers are off. The built-in web tool is off. |
-| Antigravity | Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session. The web search stays available. Do not use a folder that you do not trust as `--cwd`: Antigravity starts the MCP servers of the plugins in it. |
+| Antigravity | Shell commands, file writes, MCP tools, the browser and page fetches are refused by deny rules for the session. The web search stays available. The agent can read resources of your MCP servers. Do not use a folder that you do not trust as `--cwd`: Antigravity starts the MCP servers of the plugins in it. |
+| ZCode | Plan mode of the program, and no tools for shell, file writes, page fetches, sub-agents or other sessions. Each MCP call is refused, but your MCP servers start. The web search stays available. ZCode loads the first `.env` file in `--cwd` or in a folder above it. Do not use a folder that you do not trust as `--cwd`, and no folder below one. |
 
 For all targets: do not put content from a source that you do not trust into a dispatch.
 
@@ -102,10 +102,10 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
 
 - Use `--access read` unless the operator approved a write for this task. Access `write` lets the target edit files in `--cwd`.
 - Run `doctor --to <id>` one time before the first dispatch to a target, with a shell limit of 240 seconds. `probe: "slow"` means a slow first start: run it again.
-  If it says `authenticated: false`, tell the operator. Do not try to sign in for them.
+  If it says `authenticated: false`, tell the operator. Do not try to sign in for them. If `proof.matches` is `false`, tell the operator before you rely on read access.
 - The variable `HARNESS_DISPATCH_DEPTH` stops an accidental dispatch loop. You write the command, so you could change it. Do not change it.
 - A harness whose shell needs an allow rule cannot run `hd` in headless mode without it. Antigravity needs
-  `command(node)` under `permissions.allow` in its settings. Without it the call is denied.
+  `command(node)` under `permissions.allow` in its settings. Without it the call is denied. The rule covers each Node program: only the operator decides to add it.
   Claude Code CLI needs an allow rule for the script path only (docs/install.md), not for all of `node`.
 - In Codex Desktop and CLI on Windows, qualify the launcher with the absolute skill path. The child CLI may need to write to its own home directory.
   If the sandbox blocks the launch or those writes, request approval for that exact `node .../scripts/hd.mjs` command.
@@ -115,6 +115,6 @@ Exit codes: 0 done. 1 the target failed (`target-error`, `timeout`, `bad-output`
 - After a failure, do not send the same task more than one more time. Read `error` and `log_file` first.
 - A dispatch can take minutes. Your shell tool stops a command at its own limit (Claude Code: 120 seconds, at most 600).
   Raise that limit, use `--timeout 500` or less, or run `hd` in the background, and add `--out <file>`. If you stop `hd`,
-  the target stops too, the work is lost and the quota is used. On POSIX use SIGTERM: after SIGKILL the target keeps running.
-  On Windows a helper process of the target can keep running.
+  the target stops too, the work is lost and the quota is used. On POSIX use SIGTERM: then `hd` also writes the log and deletes its temporary files.
+  After a hard kill, a second process of `hd` stops the target. On Windows, some helpers of a Codex from npm can keep running then.
 - Tell the operator which target and model did the work, and the usage.

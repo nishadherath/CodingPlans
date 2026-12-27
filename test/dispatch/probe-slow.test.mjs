@@ -197,7 +197,7 @@ for (const [label, call] of [
 			const exec = waiting((name) => (name === "claude" ? 9 : name === "codex" ? 5 : 1));
 			const report = await call(env, exec);
 			assert.equal(exec.events.at(-1), "end claude", "the first target answered last");
-			assert.deepEqual(report.targets.map((target) => target.id), ["claude", "codex", "antigravity"]);
+			assert.deepEqual(report.targets.map((target) => target.id), ["claude", "codex", "antigravity", "zcode"]);
 		});
 	});
 }

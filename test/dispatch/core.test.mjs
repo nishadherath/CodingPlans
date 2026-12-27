@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { buildEnvelope, errorEnvelope, exitCodeFor, normalizeUsage, truncateText } from "../../src/dispatch/envelope.mjs";
-import { checkDepth, readDepth, withDepth } from "../../src/dispatch/guard.mjs";
+import { checkDepth, limitEnv, parseEnvLimit, readDepth, withDepth } from "../../src/dispatch/guard.mjs";
 import { looksUnauthenticated, parseJsonLines, parseJsonLoose, redact, tailText } from "../../src/dispatch/parse.mjs";
 import { validateRequest } from "../../src/dispatch/request.mjs";
 import { parseCmdShim, resolveNamed, resolveNpmShim } from "../../src/dispatch/resolve.mjs";
@@ -38,6 +38,32 @@ test("withDepth adds 1 and keeps the other variables", () => {
 	assert.deepEqual(withDepth(env), { A: "1", HARNESS_DISPATCH_DEPTH: "3" });
 	assert.equal(withDepth({}).HARNESS_DISPATCH_DEPTH, "1");
 	assert.equal(env.HARNESS_DISPATCH_DEPTH, "2", "the input is not changed");
+});
+
+// ------------------------------------------------------------ --env (F7)
+
+test("--env: all, base, and base with names", () => {
+	assert.deepEqual(parseEnvLimit(undefined), { keep: null });
+	assert.deepEqual(parseEnvLimit("all"), { keep: null });
+	assert.deepEqual(parseEnvLimit("base"), { keep: [] });
+	assert.deepEqual(parseEnvLimit("base, HTTPS_PROXY,ProgramFiles(x86)"), { keep: ["HTTPS_PROXY", "ProgramFiles(x86)"] });
+	for (const bad of ["", "none", "all,X", "X", "base,", "base,,X", "base,A B", "base,API_KEY=sk-secret", "API_KEY=sk-secret"]) {
+		const { error, keep } = parseEnvLimit(bad);
+		assert.equal(keep, undefined, bad);
+		assert.match(error, /^--env/, bad);
+		assert.doesNotMatch(error, /sk-secret|API_KEY/, "a value that is typed by mistake is not repeated");
+	}
+});
+
+test("limitEnv keeps what a program needs, the settings of hd, and the named variables only", () => {
+	const env = { PATH: "p", HOME: "h", Path2: "x", LC_ALL: "C", CODEX_HOME: "c", HARNESS_DISPATCH_DEPTH: "1", HARNESS_DISPATCH_MAX_DEPTH: "2", OPENAI_API_KEY: "k", ANTHROPIC_API_KEY: "k", CLAUDECODE: "1", HTTPS_PROXY: "u:p@h", MINE: "m" };
+	assert.deepEqual(limitEnv(env, ["MINE", "ABSENT"], "linux"), { PATH: "p", HOME: "h", LC_ALL: "C", CODEX_HOME: "c", HARNESS_DISPATCH_DEPTH: "1", HARNESS_DISPATCH_MAX_DEPTH: "2", MINE: "m" });
+	// Windows writes `Path` and `SYSTEMROOT` in more than one way. The name in the result stays as it was.
+	assert.deepEqual(limitEnv({ Path: "p", SYSTEMROOT: "s", mine: "m", OTHER: "o" }, ["MINE"], "win32"), { Path: "p", SYSTEMROOT: "s", mine: "m" });
+	assert.deepEqual(limitEnv({ Path: "p", mine: "m" }, ["MINE"], "linux"), {}, "POSIX names have a case");
+	// No name of the base list looks like the place of a secret.
+	const secrets = Object.fromEntries(["OPENAI_API_KEY", "GEMINI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "CLAUDE_CODE_MESSAGING_TOKEN", "NODE_OPTIONS"].map((name) => [name, "x"]));
+	assert.deepEqual(limitEnv(secrets), {});
 });
 
 // --------------------------------------------------------------- envelope

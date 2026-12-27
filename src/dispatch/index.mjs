@@ -12,9 +12,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execute } from "../util/exec.mjs";
 import { SCHEMA, buildEnvelope, errorEnvelope, DispatchError, truncateText } from "./envelope.mjs";
-import { checkDepth, withDepth } from "./guard.mjs";
+import { checkDepth, limitEnv, withDepth } from "./guard.mjs";
 import { HARNESSES, getHarness } from "./harnesses/index.mjs";
 import { cleanupLogFolders, defaultUserKey, ensureLogFolder, logDays, logNamePattern } from "./logs.mjs";
+import { proofFor } from "./proved.mjs";
 import { PROBE_TIMEOUT_MS, PROCESS_VERSION_CACHE, diagnose, readVersion } from "./resolve.mjs";
 import { recordUse } from "./usage.mjs";
 
@@ -39,6 +40,17 @@ export function defaultDeps() {
 			}
 		},
 	};
+}
+
+/**
+ * An exec that starts each program with the limited environment of `--env`.
+ * A version probe and a server list start the program of the target too, so a
+ * limit on the run alone would still hand every variable to it.
+ */
+function limitedExec(exec, env, keep) {
+	if (!keep) return exec;
+	const limited = limitEnv(env, keep);
+	return (command, args, options) => exec(command, args, { env: limited, ...options });
 }
 
 /** Read each temp file. A file that does not exist reads as null. */
@@ -98,6 +110,9 @@ export async function dispatch(request, overrides = {}) {
 	return envelope;
 }
 
+/** Why: with a limited environment, a missing key looks the same as a missing sign-in. */
+const ENV_SIGN_IN_HINT = "This call used --env: a sign-in that comes from a variable needs its name in --env.";
+
 /** The flow of `dispatch`. It notes in `run` whether the target ran, and its log folder. */
 async function runTask(request, deps, run) {
 	const startedAt = deps.now();
@@ -106,8 +121,9 @@ async function runTask(request, deps, run) {
 	// Codex). A helper of any of them counts, so the note is made at the one place
 	// that each start passes.
 	let helperMayRun = false;
+	const start = limitedExec(deps.exec, deps.env, request.envKeep);
 	const exec = async (...call) => {
-		const result = await deps.exec(...call);
+		const result = await start(...call);
 		if (result?.helperMayRun) helperMayRun = true;
 		return result;
 	};
@@ -127,7 +143,7 @@ async function runTask(request, deps, run) {
 	// A cap that is silently ignored is worse than none.
 	if (request.maxCostUsd && !caps.maxCost) return fail("usage", `${adapter.name} cannot enforce a cost cap. Remove --max-cost, or use --to claude.`);
 	if (request.effort && !caps.efforts.includes(request.effort)) {
-		return fail("usage", `${adapter.name} accepts these effort levels: ${caps.efforts.join(", ")}.`);
+		return fail("usage", caps.efforts.length > 0 ? `${adapter.name} accepts these effort levels: ${caps.efforts.join(", ")}.` : `${adapter.name} has no option for the effort. Remove --effort.`);
 	}
 	if (!deps.isDirectory(request.cwd)) return fail("usage", `The working directory does not exist: ${request.cwd}`);
 
@@ -171,7 +187,7 @@ async function runTask(request, deps, run) {
 
 		const result = await exec(found.command, [...found.prefixArgs, ...invocation.args], {
 			cwd: request.cwd,
-			env: withDepth(deps.env),
+			env: withDepth(request.envKeep ? limitEnv(deps.env, request.envKeep) : deps.env),
 			timeoutMs: request.timeoutSec * 1000,
 			input: invocation.stdin ?? undefined,
 			killTree: true,
@@ -205,6 +221,9 @@ async function runTask(request, deps, run) {
 			return fail("bad-output", `The output of ${adapter.name} could not be read: ${error.message}`, after);
 		}
 
+		const failed = parsed.ok === true ? null : { code: parsed.error?.code ?? "target-error", message: parsed.error?.message ?? "The target failed." };
+		if (failed?.code === "not-authenticated" && request.envKeep) failed.message += ` ${ENV_SIGN_IN_HINT}`;
+
 		const cut = truncateText(parsed.text, request.maxChars);
 		return buildEnvelope({
 			...base,
@@ -217,7 +236,7 @@ async function runTask(request, deps, run) {
 			cost_usd: parsed.cost_usd,
 			denied_actions: parsed.denied_actions,
 			helper_may_run: helperMayRun,
-			error: parsed.ok === true ? null : { code: parsed.error?.code ?? "target-error", message: parsed.error?.message ?? "The target failed." },
+			error: failed,
 			...after,
 		});
 	} catch (error) {
@@ -255,14 +274,19 @@ export async function listTargets(overrides = {}) {
  * `authenticated` is true, false, or null (unknown: the target has no check).
  * The exit code follows the worst target: 3 not available, 1 not signed in or
  * too slow to answer (`probe: "slow"`).
+ * `proof` compares the version with the table of proved versions. It changes
+ * neither `ok` nor the exit code: an unproved version is a risk to weigh, not a
+ * fault, and a vendor update must not stop a caller that reads the exit code.
+ * With `envKeep` the programs start with the limited environment of `--env`.
  */
-export async function doctor(selection, overrides = {}) {
+export async function doctor(selection, overrides = {}, { envKeep = null } = {}) {
 	const deps = { ...defaultDeps(), ...overrides };
+	deps.exec = limitedExec(deps.exec, deps.env, envKeep);
 	const adapters = selection ? [getHarness(selection)] : HARNESSES;
 	// In parallel, for the same reason as in `listTargets`. Each target has its own `check`.
 	const checks = await Promise.all(adapters.map(async (adapter) => {
 		const found = await diagnose(adapter, deps.env, { exec: deps.exec, versionCache: deps.versionCache });
-		const check = { id: adapter.id, installed: found.state !== "not-installed", startable: false, probe: null, authenticated: null, version: null, notes: [] };
+		const check = { id: adapter.id, installed: found.state !== "not-installed", startable: false, probe: null, authenticated: null, version: null, proof: proofFor(adapter.id, null), notes: [] };
 		if (found.state !== "ok") {
 			check.notes.push(found.message);
 			return check;
@@ -271,6 +295,14 @@ export async function doctor(selection, overrides = {}) {
 		check.startable = probe.startable;
 		check.probe = probe.probe;
 		check.version = probe.version;
+		check.proof = proofFor(adapter.id, probe.version);
+		if (check.proof.matches === false) {
+			check.notes.push(
+				check.proof.version === null
+					? `Read access of ${adapter.name} has no recorded live proof. See docs/safety.md.`
+					: `Read access was proved with ${adapter.name} ${check.proof.version} on ${check.proof.date}, not with the installed version ${probe.version}. An update can change what read access means. See docs/safety.md.`,
+			);
+		}
 		if (found.slowCopies > 0) {
 			check.notes.push(`${found.slowCopies} other ${found.slowCopies === 1 ? "copy" : "copies"} of ${adapter.name} did not answer --version in time. ${found.slowCopies === 1 ? "It was" : "They were"} left out of the version comparison.`);
 		}
@@ -280,7 +312,7 @@ export async function doctor(selection, overrides = {}) {
 		else if (adapter.authCheck) {
 			const result = await deps.exec(found.command, [...found.prefixArgs, ...adapter.authCheck.args], { timeoutMs: 20_000, killTree: true });
 			check.authenticated = result.spawnError || result.timedOut ? null : adapter.authCheck.parse(result);
-			if (check.authenticated === false) check.notes.push(`${adapter.name} is not signed in. Sign in to it in a terminal.`);
+			if (check.authenticated === false) check.notes.push(`${adapter.name} is not signed in. Sign in to it in a terminal.${envKeep ? ` ${ENV_SIGN_IN_HINT}` : ""}`);
 		} else {
 			check.notes.push("This target has no sign-in status command. Authentication is unknown.");
 		}

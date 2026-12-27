@@ -5,6 +5,7 @@
 // prompt and the schema file, and passes their text in.
 
 import { resolve } from "node:path";
+import { parseEnvLimit } from "./guard.mjs";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const ACCESS_MODES = ["read", "write"];
@@ -33,7 +34,7 @@ function positiveAmount(value) {
  *
  * @param {object} raw
  *   Strings from the command line: to, model, effort, access, cwd, resume,
- *   timeout, maxChars, maxCost, out. `prompt` is the final prompt text. `schema` is
+ *   timeout, maxChars, maxCost, env, out. `prompt` is the final prompt text. `schema` is
  *   `{ path, text }` or undefined.
  * @param {object} options
  * @param {string[]} options.targets  Known target ids.
@@ -84,6 +85,9 @@ export function validateRequest(raw, { targets, cwd }) {
 		if (maxCostUsd === undefined) return usage("--max-cost must be a positive number of USD, for example 0.5.");
 	}
 
+	const envLimit = parseEnvLimit(raw.env);
+	if (envLimit.error) return usage(envLimit.error);
+
 	return {
 		request: {
 			to: raw.to,
@@ -97,6 +101,7 @@ export function validateRequest(raw, { targets, cwd }) {
 			timeoutSec,
 			maxChars,
 			maxCostUsd,
+			envKeep: envLimit.keep,
 			out: raw.out ? resolve(cwd, raw.out) : null,
 		},
 	};

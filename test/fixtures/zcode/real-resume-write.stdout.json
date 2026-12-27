@@ -1,0 +1,26 @@
+{
+  "sessionId": "sess_00000000-0000-4000-8000-000000000001",
+  "traceId": "00000000-0000-4000-8000-000000000002",
+  "turnId": "turn_00000000-0000-4000-8000-000000000003",
+  "response": "DONE",
+  "usage": {
+    "source": "provider",
+    "modelRequestCount": 2,
+    "inputTokens": 42616,
+    "outputTokens": 682,
+    "totalTokens": 43298,
+    "cacheReadTokens": 12288,
+    "cacheWriteTokens": 0,
+    "reasoningTokens": 0,
+    "webFetchRequests": 0,
+    "webSearchRequests": 0
+  },
+  "eventCount": 623,
+  "projection": {
+    "status": "idle",
+    "turnCount": 1,
+    "totalTokenCount": 43298,
+    "contextUsed": 26191,
+    "contextWindow": 200000
+  }
+}

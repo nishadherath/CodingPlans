@@ -11,7 +11,7 @@ Run `hd doctor` to see if a target is installed, startable and signed in. It sta
 | `error.code` | Exit | Cause | Action |
 |---|---|---|---|
 | `usage` | 2 | A flag is wrong or missing, the prompt is empty, the schema file is not valid JSON, `--cwd` does not exist, the target cannot do what you asked (for example `--resume`), or a path variable is relative or has quotes. | Read `error.message`. Correct the command. |
-| `prompt-too-long` | 2 | The prompt is over 24,000 characters (Antigravity), or the command line is too long for the operating system. | Write a shorter brief. Put long text in files that the target can read from `--cwd`. A big `--schema` can also cause it. |
+| `prompt-too-long` | 2 | The prompt is over 24,000 characters (ZCode), or the command line is too long for the operating system. | Write a shorter brief. Put long text in files that the target can read from `--cwd`. A big `--schema` can also cause it. |
 | `not-installed` | 3 | `hd` cannot find the program of the target, or `HARNESS_DISPATCH_<ID>_PATH` names a file that does not exist. | Install the target CLI. Run `hd list`. Set the path variable to an absolute path. |
 | `not-startable` | 3 | The program exists but cannot start. Example: only an npm shim exists, which `hd` cannot start without a shell. The path variable names a script. | Install a real executable, or set `HARNESS_DISPATCH_<ID>_PATH` to one. |
 | `depth-exceeded` | 4 | You are inside a dispatched agent. A dispatched agent cannot dispatch. | Do the task in this agent. To allow more depth, the operator sets `HARNESS_DISPATCH_MAX_DEPTH`. |
@@ -33,7 +33,7 @@ If `hd` chose an old copy, update Codex, or set `HARNESS_DISPATCH_CODEX_PATH` to
 ## A target is not signed in
 
 Run `hd doctor --to <id>`. When `authenticated` is `false`, sign in with the CLI of the target, in a terminal. `hd` does not do this for you.
-Antigravity has no sign-in check. `doctor` shows `authenticated: null`. Run a short task to find out.
+Antigravity and ZCode have no sign-in check. `doctor` shows `authenticated: null`. Run a short task to find out.
 
 ## A usage limit
 
@@ -52,7 +52,7 @@ The cases and their reasons are in [safety](safety.md#helpers-that-can-stay).
 
 Symptom: the calling agent says that the shell command was denied or refused, and `hd` never starts.
 
-- Antigravity: add the allow rule `command(node)` under `permissions.allow` in its settings.
+- Antigravity: add the allow rule `command(node)` under `permissions.allow` in its settings. This rule lets each Antigravity session run each Node program. A rule for the path of the script is safer, but its form is not tested.
 - Claude Code CLI: add an allow rule for the script path, in the form `Bash(node C:/Users/<you>/.claude/skills/harness-dispatch/scripts/hd.mjs *)` and the same with `PowerShell(`. Call the script with that path, with forward slashes and no quotes. See [install](install.md#the-allow-rule-for-claude-code-cli).
 - Codex as the caller: Codex asks for approval of the exact `node <skill folder>/scripts/hd.mjs` command, because the command must run outside the Codex sandbox. Approve it, and the dispatch works (tested by hand by the operator, 2026-11-20). If you see "This action was rejected due to unacceptable risk", the session had nobody to approve the command, for example a headless `codex exec` run. Run the command that Codex shows you in your own terminal, or use an interactive Codex session.
 

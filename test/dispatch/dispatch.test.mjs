@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
 import { dispatch, doctor, listModels, listTargets } from "../../src/dispatch/index.mjs";
+import { PROVED } from "../../src/dispatch/proved.mjs";
 import { fixture, makeRequest, makeResult } from "./helpers.mjs";
 
 const isWindows = process.platform === "win32";
@@ -311,11 +312,11 @@ test("the log file records the exit code and signal of the target", async () => 
 	}
 });
 
-test("prompt-too-long for antigravity: exit code 2, no spawn", async () => {
+test("prompt-too-long for zcode: exit code 2, no spawn", async () => {
 	const box = sandbox();
 	try {
 		const exec = fakeExec(makeResult());
-		const envelope = await dispatch(makeRequest({ to: "antigravity", cwd: box.dir, prompt: "x".repeat(24001) }), { env: box.env, exec, tmpRoot: box.tmpRoot });
+		const envelope = await dispatch(makeRequest({ to: "zcode", cwd: box.dir, prompt: "x".repeat(24001) }), { env: { ...box.env, HARNESS_DISPATCH_ZCODE_PATH: process.execPath }, exec, tmpRoot: box.tmpRoot });
 		assert.equal(envelope.error.code, "prompt-too-long");
 		assert.equal(envelope.exit_code, 2);
 		assert.equal(exec.calls.length, 0);
@@ -393,18 +394,19 @@ test("the environment is not printed: the envelope has no env data", async () =>
 test("list and doctor use only version and auth probes", async () => {
 	const box = sandbox();
 	try {
+		const env = { ...box.env, HARNESS_DISPATCH_ZCODE_PATH: process.execPath };
 		const exec = fakeExec((command, args) => {
 			if (args[0] === "--version") return makeResult({ stdout: "9.8.7\n" });
 			if (args.join(" ") === "auth status --json") return makeResult({ stdout: '{"loggedIn":true}' });
 			if (args.join(" ") === "login status") return makeResult({ code: 1, stdout: "Not logged in" });
 			return makeResult({ code: 9 });
 		});
-		const list = await listTargets({ env: box.env, exec });
-		assert.deepEqual(list.targets.map((t) => [t.id, t.installed, t.version]), [["claude", true, "9.8.7"], ["codex", true, "9.8.7"], ["antigravity", true, "9.8.7"]]);
+		const list = await listTargets({ env, exec });
+		assert.deepEqual(list.targets.map((t) => [t.id, t.installed, t.version]), [["claude", true, "9.8.7"], ["codex", true, "9.8.7"], ["antigravity", true, "9.8.7"], ["zcode", true, "9.8.7"]]);
 
-		const report = await doctor(undefined, { env: box.env, exec });
+		const report = await doctor(undefined, { env, exec });
 		const byId = Object.fromEntries(report.targets.map((t) => [t.id, t.authenticated]));
-		assert.deepEqual(byId, { claude: true, codex: false, antigravity: null });
+		assert.deepEqual(byId, { claude: true, codex: false, antigravity: null, zcode: null });
 		assert.equal(report.ok, false);
 		assert.equal(report.exit_code, 1);
 
@@ -423,6 +425,76 @@ test("doctor reports a missing target with exit code 3", async () => {
 		const report = await doctor("codex", { env: box.env, exec });
 		assert.equal(report.targets[0].installed, false);
 		assert.equal(report.exit_code, 3);
+	} finally {
+		box.cleanup();
+	}
+});
+
+test("doctor compares the version with the proved one, and does not change ok or the exit code", async () => {
+	const box = sandbox();
+	try {
+		const look = async (version) => {
+			const exec = fakeExec((command, args) => {
+				if (args[0] === "--version") return makeResult(version ? { stdout: version } : { code: null, timedOut: true });
+				return makeResult({ stdout: '{"loggedIn":true}' });
+			});
+			const report = await doctor("claude", { env: box.env, exec, versionCache: new Map() });
+			return { report, target: report.targets[0] };
+		};
+		const same = await look(PROVED.claude.version);
+		assert.deepEqual(same.target.proof, { ...PROVED.claude, matches: true });
+		assert.deepEqual([same.report.exit_code, same.target.notes], [0, []]);
+
+		const other = await look("99.0.0");
+		assert.deepEqual(other.target.proof, { ...PROVED.claude, matches: false });
+		assert.deepEqual([other.report.ok, other.report.exit_code], [true, 0]);
+		assert.equal(other.target.notes.length, 1);
+		assert.match(other.target.notes[0], /not with the installed version 99\.0\.0/);
+
+		const slow = await look(null);
+		assert.equal(slow.target.proof.matches, null, "the version is not known");
+		assert.doesNotMatch(slow.target.notes.join(" "), /proved/);
+	} finally {
+		box.cleanup();
+	}
+});
+
+test("--env base limits each start of the target, and the default gives all", async () => {
+	const box = sandbox();
+	const other = sandbox(["codex"]);
+	try {
+		const exec = fakeExec((command, args) => {
+			if (args.includes("--version")) return makeResult({ stdout: "codex-cli 1.2.3" });
+			return makeResult({ stdout: args.includes("mcp") ? "[]" : fixture("codex", "synthetic-events.jsonl") });
+		});
+		// Two copies of Codex: a version probe, the server list and the run start it.
+		const env = { ...box.env, PATH: [box.dir, other.dir].join(delimiter), OTHER_VENDOR_KEY: "k", WANTED: "w" };
+		const run = (envKeep) => dispatch(makeRequest({ to: "codex", cwd: box.dir, envKeep }), { env, exec, tmpRoot: box.tmpRoot, versionCache: new Map() });
+		assert.equal((await run(["WANTED"])).ok, true);
+		assert.ok(exec.calls.length >= 4);
+		for (const call of exec.calls) {
+			assert.equal("OTHER_VENDOR_KEY" in call.options.env, false, call.args.join(" "));
+			assert.equal(call.options.env.WANTED, "w");
+		}
+		assert.equal(exec.calls.at(-1).options.env.HARNESS_DISPATCH_DEPTH, "1", "the depth guard stays");
+
+		exec.calls.length = 0;
+		await run(null);
+		assert.equal(exec.calls.at(-1).options.env.OTHER_VENDOR_KEY, "k");
+	} finally {
+		box.cleanup();
+		other.cleanup();
+	}
+});
+
+test("doctor with a limited environment checks the version and the sign-in with it", async () => {
+	const box = sandbox();
+	try {
+		const exec = fakeExec((command, args) => makeResult({ stdout: args[0] === "--version" ? "1.0.0" : '{"loggedIn":false}' }));
+		const report = await doctor("claude", { env: { ...box.env, SECRET: "s" }, exec, versionCache: new Map() }, { envKeep: [] });
+		assert.equal(exec.calls.length, 2);
+		for (const call of exec.calls) assert.equal("SECRET" in call.options.env, false);
+		assert.match(report.targets[0].notes.join(" "), /comes from a variable needs its name in --env/);
 	} finally {
 		box.cleanup();
 	}
@@ -455,5 +527,20 @@ test("a PATH with several folders still resolves in order", async () => {
 	} finally {
 		first.cleanup();
 		second.cleanup();
+	}
+});
+
+test("a sign-in failure under --env names the option as a possible cause (finding F9)", async () => {
+	const box = sandbox();
+	try {
+		const expired = makeResult({ code: 1, stdout: fixture("claude", "real-auth-expired.stdout.json") });
+		const exec = fakeExec((command, args) => (args[0] === "--version" ? makeResult({ stdout: "9.9.9\n" }) : expired));
+		const run = (envKeep) => dispatch(makeRequest({ to: "claude", cwd: box.dir, envKeep }), { env: box.env, exec, tmpRoot: box.tmpRoot, versionCache: new Map() });
+		const limited = await run([]);
+		assert.equal(limited.error.code, "not-authenticated");
+		assert.match(limited.error.message, /needs its name in --env/);
+		assert.doesNotMatch((await run(undefined)).error.message, /--env/);
+	} finally {
+		box.cleanup();
 	}
 });

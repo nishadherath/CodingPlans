@@ -1,0 +1,20 @@
+ZCode Built-in skipped (not-due)
+APICallError [AI_APICallError]: invalid x-api-key
+    at C:\ZCode\resources\glm\zcode.cjs:2211:23383
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5) {
+  cause: undefined,
+  url: 'http://127.0.0.1:45871/v1/messages',
+  requestBodyValues: {
+    model: 'fake-model',
+    max_tokens: 4096,
+    metadata: {
+      user_id: '{"device_id":"00000000-0000-4000-8000-000000000000","account_uuid":"","session_id":"00000000-0000-4000-8000-000000000001"}'
+    },
+    stream: true
+  },
+  statusCode: 401,
+  responseBody: '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+  isRetryable: false,
+  Symbol(vercel.ai.error): true
+}
+Error: Turn execution failed (traceId: 00000000-0000-4000-8000-000000000002)

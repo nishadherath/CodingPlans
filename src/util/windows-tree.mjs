@@ -47,6 +47,22 @@ export const FOREIGN_ID = 3;
 /** Exit code: after all rounds, processes of the tree still run. */
 export const STILL_THERE = 4;
 
+/** What both programs need. The root must have started between `$from` and `$to`. */
+const PRELUDE = `$ErrorActionPreference = 'Stop'
+$root = ${"$"}{root}
+$from = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{from}).UtcDateTime.AddSeconds(-1)
+$to = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{to}).UtcDateTime.AddSeconds(1)
+Add-Type -Namespace Hd -Name Snapshot -MemberDefinition '${SNAPSHOT}'
+function Open-Held($id) {
+	try { $process = [Diagnostics.Process]::GetProcessById($id); if ($null -ne $process.Handle -and $null -ne $process.StartTime) { return $process } } catch { }
+}
+function Get-Start($process) { return $process.StartTime.ToUniversalTime() }
+function Test-There($id) {
+	try { $null = [Diagnostics.Process]::GetProcessById($id); return $true } catch { return $false }
+}
+$first = Open-Held $root
+if ($first -and ((Get-Start $first) -lt $from -or (Get-Start $first) -gt $to)) { exit ${FOREIGN_ID} }`;
+
 /**
  * The PowerShell program. Exit code DONE: a snapshot shows no process of the tree.
  * Exit code 1 is an error of PowerShell itself, for example a policy.
@@ -58,6 +74,11 @@ export const STILL_THERE = 4;
  *     of a parent that is gone, so an old program can point to an id that a new
  *     process of the tree has now. When the root is already gone, its children must
  *     have started before the program saw that. Later, the id can have a new owner.
+ *     The watchdog starts this program some time after the end of the root. It gives
+ *     the time of that end in HD_ROOT_END (milliseconds), and the earlier time counts.
+ *     It can also give more roots in HD_ROOTS (see `nativeChildren`), each with its
+ *     exact start and its latest possible end. A root whose id has a new owner now is
+ *     left out: nobody knows then whose child a process is.
  *   - A process can end between the snapshot and the open, and its id can get a new
  *     owner. So a second snapshot, after the open, must not show another parent.
  *   - The program holds a handle of each process from the check to its own end.
@@ -73,30 +94,38 @@ export const STILL_THERE = 4;
  * ends just now is in the list and cannot be opened. PowerShell gives `$null`, and no
  * error, for the handle of such a process. So `Open-Held` compares with `$null`.
  */
-const PROGRAM = `$ErrorActionPreference = 'Stop'
-$root = ${"$"}{root}
-$from = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{from}).UtcDateTime.AddSeconds(-1)
-$to = [DateTimeOffset]::FromUnixTimeMilliseconds(${"$"}{to}).UtcDateTime.AddSeconds(1)
-Add-Type -Namespace Hd -Name Snapshot -MemberDefinition '${SNAPSHOT}'
-function Open-Held($id) {
-	try { $process = [Diagnostics.Process]::GetProcessById($id); if ($null -ne $process.Handle -and $null -ne $process.StartTime) { return $process } } catch { }
-}
-function Get-Start($process) { return $process.StartTime.ToUniversalTime() }
+const PROGRAM = `${PRELUDE}
 $held = @{}
 $start = @{ $root = $from }
 $rootEnd = [DateTime]::MaxValue
 $blockedRounds = 0
-$first = Open-Held $root
 if ($first) {
-	if ((Get-Start $first) -lt $from -or (Get-Start $first) -gt $to) { exit ${FOREIGN_ID} }
 	$held[$root] = $first
 	$start[$root] = Get-Start $first
 } else {
 	Start-Sleep -Milliseconds 100
-	$there = $true
-	try { $null = [Diagnostics.Process]::GetProcessById($root) } catch { $there = $false }
-	if ($there) { exit ${FOREIGN_ID} }
+	if (Test-There $root) { exit ${FOREIGN_ID} }
 	$rootEnd = [DateTime]::UtcNow
+	if ($env:HD_ROOT_END) {
+		$given = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$env:HD_ROOT_END).UtcDateTime
+		if ($given -lt $rootEnd) { $rootEnd = $given }
+	}
+}
+$ends = @{ $root = $rootEnd }
+foreach ($entry in @("$env:HD_ROOTS".Split(';') | Where-Object { $_ })) {
+	$id, $ticks, $end = $entry.Split(':')
+	$id = [int]$id
+	$began = [DateTime]::new([long]$ticks, 'Utc')
+	$process = Open-Held $id
+	if ($process) {
+		if ((Get-Start $process) -ne $began) { continue }
+		$held[$id] = $process
+	} else {
+		Start-Sleep -Milliseconds 100
+		if (Test-There $id) { continue }
+		$ends[$id] = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$end).UtcDateTime
+	}
+	$start[$id] = $began
 }
 for ($round = 0; $round -lt 50; $round++) {
 	$pairs = [Hd.Snapshot]::Pairs()
@@ -111,7 +140,7 @@ for ($round = 0; $round -lt 50; $round++) {
 			$process = Open-Held $id
 			if (-not $process) { $blocked++; continue }
 			$began = Get-Start $process
-			if ($began -lt $start[$parent] -or ($parent -eq $root -and $began -gt $rootEnd)) { continue }
+			if ($began -lt $start[$parent] -or ($ends.ContainsKey($parent) -and $began -gt $ends[$parent])) { continue }
 			$opened[$id] = @($process, $parent, $began)
 		}
 		if ($opened.Count -eq 0) { continue }
@@ -136,6 +165,42 @@ for ($round = 0; $round -lt 50; $round++) {
 }
 exit ${STILL_THERE}`;
 
+/** Seconds between two looks of the list program while the target has no native child. */
+const LIST_WAITS = [5, 20];
+
+/**
+ * The PowerShell program that lists the native children of a Node target. It prints one
+ * line for each, `<id> <start in ticks>`, and stops nothing.
+ *
+ * It looks again only while there is no such child. `conhost` is the console that Windows
+ * itself starts beside a program. A child that is Node also ends its own children.
+ * The program holds the target and each child, and a second snapshot must show the same
+ * parent, for the reasons above.
+ */
+const LIST_PROGRAM = `${PRELUDE}
+$waits = @(${LIST_WAITS})
+for ($try = 0; $first; $try++) {
+	$found = @{}
+	$pairs = [Hd.Snapshot]::Pairs()
+	for ($i = 0; $i -lt $pairs.Length; $i += 2) {
+		if ($pairs[$i + 1] -ne $root) { continue }
+		$process = Open-Held $pairs[$i]
+		if ($process -and 'node', 'conhost' -notcontains $process.ProcessName -and (Get-Start $process) -ge (Get-Start $first)) { $found[$pairs[$i]] = $process }
+	}
+	$lines = ''
+	if ($found.Count) {
+		$pairs = [Hd.Snapshot]::Pairs()
+		for ($i = 0; $i -lt $pairs.Length; $i += 2) {
+			$id = $pairs[$i]
+			if ($found.ContainsKey($id) -and $pairs[$i + 1] -eq $root) { $lines += "$id $((Get-Start $found[$id]).Ticks)\`n" }
+		}
+	}
+	if ($lines) { [Console]::Out.Write($lines); break }
+	if ($try -ge $waits.Count -or $first.HasExited) { break }
+	Start-Sleep -Seconds $waits[$try]
+}
+exit ${DONE}`;
+
 /**
  * The command that stops the tree of `root`.
  *
@@ -145,10 +210,27 @@ exit ${STILL_THERE}`;
  *   How to start it, and the exit code that means success.
  */
 export function snapshotStop(root, started, env = process.env) {
+	return powershellWay(PROGRAM, root, started, env);
+}
+
+/**
+ * The command that lists the native children of `root`, a Node program.
+ *
+ * Why: Node puts its children in a job, so they end with it. The helpers of a native
+ * child do not. When both programs are gone, no living process leads to these helpers.
+ * The list keeps the missing link. The parameters and the result are those of
+ * `snapshotStop`.
+ */
+export function nativeChildren(root, started, env = process.env) {
+	return powershellWay(LIST_PROGRAM, root, started, env);
+}
+
+function powershellWay(text, root, started, env) {
 	const values = { root, from: started.from, to: started.to };
-	const program = PROGRAM.replace(/\$\{(root|from|to)\}/g, (_, name) => String(Math.trunc(Number(values[name]))));
+	const program = text.replace(/\$\{(root|from|to)\}/g, (_, name) => String(Math.trunc(Number(values[name]))));
 	// A caller in PowerShell 7 passes its module path on. Windows PowerShell then loads the wrong `Add-Type`.
-	const clean = Object.fromEntries(Object.entries(env).filter(([name]) => name.toLowerCase() !== "psmodulepath"));
+	// `HD_ROOTS` and `HD_ROOT_END` name programs to stop. Only the watchdog sets them, after this function.
+	const clean = Object.fromEntries(Object.entries(env).filter(([name]) => !["PSMODULEPATH", "HD_ROOTS", "HD_ROOT_END"].includes(name.toUpperCase())));
 	const args = ["-NoProfile", "-NonInteractive", "-Command", program];
 	return { command: powershellPath(env), args, env: clean, detached: false, done: DONE };
 }
